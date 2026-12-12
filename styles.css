@@ -802,9 +802,10 @@ table.tufte tr.group-sep td {
 }
 .exec-cell .v {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
-  margin-top: 1px;
+  margin-top: 2px;
+  white-space: nowrap;
 }
 
 .ticket-bullets {

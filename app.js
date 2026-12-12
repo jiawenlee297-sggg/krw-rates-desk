@@ -305,6 +305,13 @@
     return v > 0 ? "up" : v < 0 ? "dn" : "neutral";
   }
 
+  function ord(n) {
+    const r = Math.round(n);
+    const mod100 = Math.abs(r) % 100;
+    const suf = mod100 >= 11 && mod100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[Math.abs(r) % 10] || "th");
+    return `${r}${suf}`;
+  }
+
   // ---------- Crisp Editorial SVG Line Chart Engine
   function drawLineChart(el, lines, opt = {}) {
     el.innerHTML = "";
@@ -557,7 +564,7 @@
       const fxTxt = fx ? `USDKRW at ${fx.at(-1)[1].toFixed(1)}` : "";
       const kpTxt = kp ? `KOSPI ${kp.at(-1)[1].toLocaleString(undefined, { maximumFractionDigits: 0 })}` : "";
       const stretchTxt = topIdea
-        ? `<em>${esc(topIdea.sp.n)}</em> is the widest dislocation (${fmtSign(topIdea.st.z, 1, "σ")}).`
+        ? `top conviction setup is <em>${esc(topIdea.sp.n)}</em> (${fmtSign(topIdea.st.z, 1, "σ")}).`
         : `KTB 3s10s holds at <em>${slope.toFixed(1)} bp</em>.`;
 
       $("#thesisHeadline").innerHTML = `KTB curve ${regime} with 3s10s at ${slope.toFixed(1)} bp; ${stretchTxt}`;
@@ -905,7 +912,7 @@
       typeLbl = "TENOR SPREAD";
       const hi = rvFlipped ? rvLegA : rvLegB;
       const lo = rvFlipped ? rvLegB : rvLegA;
-      title = `${rvCurve} ${lo}s${hi}s (${hi} − ${lo})`;
+      title = `${rvCurve} ${lo.replace(/Y$/, "")}s${hi.replace(/Y$/, "")}s (${hi} − ${lo})`;
       legs = [[rvCurve + hi, 1], [rvCurve + lo, -1]];
     } else if (rvMode === "fly") {
       typeLbl = "BUTTERFLY";
@@ -960,7 +967,7 @@
       ["Window Mean", `${st.mean.toFixed(1)} bp`, `SD: ${st.sd.toFixed(1)} bp`],
       ["±1 SD Band", `${st.m1.toFixed(1)} / ${st.p1.toFixed(1)}`, `68% range (bp)`],
       ["±2 SD Band", `${st.m2.toFixed(1)} / ${st.p2.toFixed(1)}`, `95% range (bp)`],
-      ["Z-Score", `<span class="${Math.abs(st.z) >= 2 ? "up" : Math.abs(st.z) >= 1 ? "dn" : ""}">${fmtSign(st.z, 2, "σ")}</span>`, `${st.pct.toFixed(0)}th percentile`],
+      ["Z-Score", `<span class="${Math.abs(st.z) >= 2 ? "up" : Math.abs(st.z) >= 1 ? "dn" : ""}">${fmtSign(st.z, 2, "σ")}</span>`, `${ord(st.pct)} percentile`],
       ["Mean Reversion", st.hl ? `${st.hl.toFixed(0)}d HL` : "Trending", st.rev != null ? `20D rev: ${Math.round(st.rev * 100)}% (${st.tot})` : "Few 1.75σ hits"],
     ]
       .map(([k, v, s]) => `<div class="stat-cell"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`)
@@ -1114,7 +1121,7 @@
       return r > 0 ? `rgba(184, 29, 36, ${a * 0.62})` : `rgba(13, 79, 139, ${a * 0.62})`;
     };
 
-    let h = `<thead><tr><th></th>${ks.map((k) => `<th>${esc(nm(k).replace(" ", "<br>"))}</th>`).join("")}</tr></thead><tbody>`;
+    let h = `<thead><tr><th></th>${ks.map((k) => `<th>${nm(k).split(" ").map(esc).join("<br>")}</th>`).join("")}</tr></thead><tbody>`;
     for (const a of ks) {
       h += `<tr><td>${esc(nm(a))}</td>`;
       for (const b of ks) {
@@ -1239,7 +1246,7 @@
           ? `Receive / Long ${sp.ins} ${sp.hi} vs Pay / Short ${sp.ins} ${sp.lo} (DV01-neutral)`
           : `Pay / Short ${sp.ins} ${sp.hi} vs Receive / Long ${sp.ins} ${sp.lo} (DV01-neutral)`;
         macroBullet = wide
-          ? `Long-end supply / global term-premium pushed slope to the ${st.pct.toFixed(0)}th pctile; ${mac.ust10_20 != null ? `UST 10Y moved ${fmtSign(mac.ust10_20, 1, "bp")} over 20D` : "curve steepness looks stretched vs BOK terminal anchor"}.`
+          ? `Long-end supply / global term-premium pushed slope to the ${ord(st.pct)} pctile; ${mac.ust10_20 != null ? `UST 10Y moved ${fmtSign(mac.ust10_20, 1, "bp")} over 20D` : "curve steepness looks stretched vs BOK terminal anchor"}.`
           : `Flat/inverted slope (${st.last.toFixed(1)} bp) leaves thin carry for flatteners; ${mac.ktb3_20 != null ? `front-end KTB 3Y shifted ${fmtSign(mac.ktb3_20, 1, "bp")} over 20D` : "asymmetrical steepening risk if BOK eases or issuance weighs on long end"}.`;
       } else if (sp.t === "fly") {
         group = "Curve";
@@ -1257,7 +1264,7 @@
           ? `Receive KRW IRS ${sp.ten} vs Sell Cash KTB ${sp.ten}`
           : `Buy Cash KTB ${sp.ten} vs Pay KRW IRS ${sp.ten}`;
         macroBullet = wide
-          ? `IRS trades rich/high vs cash KTB (${st.last.toFixed(1)} bp, ${st.pct.toFixed(0)}th pctile), typically driven by offshore paying or hedging flows that mean-revert.`
+          ? `IRS trades rich/high vs cash KTB (${st.last.toFixed(1)} bp, ${ord(st.pct)} pctile), typically driven by offshore paying or hedging flows that mean-revert.`
           : `Cash KTB cheapened relative to IRS (${st.last.toFixed(1)} bp); attractive swap-spread widener if foreign KTB inflows stabilize.`;
       } else if (sp.t === "asw") {
         group = "Swap";
@@ -1279,11 +1286,18 @@
         struct = wide
           ? `Receive/Buy KTB ${sp.ten} vs Pay/Sell UST ${sp.ten} (DV01-neutral)`
           : `Pay/Sell KTB ${sp.ten} vs Receive/Buy UST ${sp.ten} (DV01-neutral)`;
-        macroBullet = `Cross-market spread sits at ${st.last.toFixed(1)} bp (${st.pct.toFixed(0)}th pctile); UST 10Y moved ${mac.ust10_20 != null ? fmtSign(mac.ust10_20, 1, "bp") : "n/a"} over 20D — monitor BOK vs Fed policy divergence and FX hedge cost.`;
+        macroBullet = `Cross-market spread sits at ${st.last.toFixed(1)} bp (${ord(st.pct)} pctile); UST 10Y moved ${mac.ust10_20 != null ? fmtSign(mac.ust10_20, 1, "bp") : "n/a"} over 20D — monitor BOK vs Fed policy divergence and FX hedge cost.`;
+      } else if (sp.t === "credit") {
+        group = "Macro";
+        action = wide ? `Tighten Corp 3Y AA− Credit Spread` : `Fade Tight Corp 3Y AA− Credit Spread`;
+        struct = wide
+          ? `Buy KRW Corp 3Y AA− vs Sell KTB 3Y (duration-matched)`
+          : `Sell KRW Corp 3Y AA− vs Buy KTB 3Y (duration-matched)`;
+        macroBullet = `Onshore AA− corporate credit spread sits at ${st.last.toFixed(1)} bp (${ord(st.pct)} pctile); ${mac.kospi20 != null ? `KOSPI moved ${fmtSign(mac.kospi20, 1, "%")} over 20D` : "watch domestic credit fund flows and CP/CD funding stability"}.`;
       } else {
         group = "Macro";
         action = wide ? `Capture Carry: Long ${sp.n}` : `Fade Carry Compression: ${sp.n}`;
-        struct = wide ? `Receive/Long KTB ${sp.ten} vs Funding (CD 91D)` : `Pay/Short KTB ${sp.ten} vs Funding (CD 91D)`;
+        struct = wide ? `Receive/Long ${sp.n.split(" − ")[0]} vs Funding (CD 91D)` : `Pay/Short ${sp.n.split(" − ")[0]} vs Funding (CD 91D)`;
         macroBullet = `CD 91D anchors front-end funding at ${mac.cd91 ? mac.cd91.toFixed(2) + "%" : "n/a"}; ${wide ? "elevated positive carry cushions entry while waiting for mean reversion." : "negative/thin carry penalizes longs unless aggressive BOK cuts are priced."}`;
       }
 
@@ -1291,7 +1305,7 @@
       const convLabel = conv === "high" ? "High Conviction" : conv === "tactical" ? "Tactical" : "Watchlist";
 
       const bullets = [
-        `<b>Statistical Stretch:</b> Trading at ${st.last.toFixed(1)} bp (${fmtSign(st.z, 2, "σ")}, ${st.pct.toFixed(0)}th pctile of ${lbLabel()} range; mean ${st.mean.toFixed(1)} bp, ±2σ at ${st.m2.toFixed(0)}/${st.p2.toFixed(0)} bp).`,
+        `<b>Statistical Stretch:</b> Trading at ${st.last.toFixed(1)} bp (${fmtSign(st.z, 2, "σ")}, ${ord(st.pct)} pctile of ${lbLabel()} range; mean ${st.mean.toFixed(1)} bp, ±2σ at ${st.m2.toFixed(0)}/${st.p2.toFixed(0)} bp).`,
         `<b>Technical &amp; Speed:</b> 14D RSI at ${st.rsi.toFixed(0)} and 5D z-score is ${turning ? "already turning back toward mean" : "still extending (scale in on confirmation)"}${st.hl ? `; OU half-life ≈ ${st.hl.toFixed(0)} trading days` : ""}.`,
         `<b>Macro / Flow Driver:</b> ${macroBullet}`,
       ];
@@ -1301,10 +1315,13 @@
         );
       }
 
+      const loH = st.hl ? Math.min(30, Math.max(5, Math.round(st.hl * 0.8))) : 10;
+      const hiH = st.hl ? Math.min(60, Math.max(loH + 10, Math.round(st.hl * 1.5))) : 25;
+
       candidates.push({
         sp, st, bt, score, conv, convLabel, group,
         action, struct, entry, target, stop, rr,
-        horizon: st.hl ? `${Math.max(5, Math.round(st.hl * 0.8))}–${Math.min(45, Math.round(st.hl * 1.6))}d` : "10–25d",
+        horizon: `${loH}–${hiH}d`,
         bullets,
       });
     }

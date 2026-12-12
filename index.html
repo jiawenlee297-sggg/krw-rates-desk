@@ -7,6 +7,7 @@
   <meta name="description" content="Concise institutional KRW rates trading desk dashboard: top Korea macro stories, KOSPI, USDKRW, live KTB, IRS, and CCS curves, interactive two-tenor spread analytics, bond-swap and asset-swap RV, cross-asset correlations, and executable trade ideas.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%2311141a'/%3E%3Ctext x='5' y='23' font-family='Georgia,serif' font-size='20' font-weight='700' fill='%23ffffff'%3EK%3C/text%3E%3Ccircle cx='24' cy='21' r='3' fill='%23b81d24'/%3E%3C/svg%3E">
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -307,44 +308,42 @@
         </div>
       </div>
 
-      <div class="grid-5-7">
-        <div class="plate scroll">
+      <div class="plate scroll" style="margin-bottom:20px">
+        <div class="plate-head">
+          <div class="plate-label">
+            <span class="plate-num">Matrix</span>
+            <h3 class="plate-title">Daily Change Correlation (Click any pair to inspect rolling regime &amp; hedge beta below)</h3>
+          </div>
+          <span class="sec-note mono" id="corrWindowMeta"></span>
+        </div>
+        <table class="heat" id="corrMatrix"></table>
+      </div>
+
+      <div class="grid-2">
+        <div class="plate">
           <div class="plate-head">
             <div class="plate-label">
-              <span class="plate-num">Matrix</span>
-              <h3 class="plate-title">Daily Change Correlation</h3>
+              <span class="plate-num">Regime</span>
+              <h3 class="plate-title" id="rollTitle">Rolling 60-Day Correlation</h3>
             </div>
-            <span class="sec-note mono" id="corrWindowMeta"></span>
+            <div style="display:flex;align-items:center;gap:6px">
+              <select class="clean-sel" id="corrSelA" aria-label="Asset Y (Dependent)"></select>
+              <span style="color:var(--mute);font-size:12px">vs</span>
+              <select class="clean-sel" id="corrSelB" aria-label="Asset X (Driver)"></select>
+            </div>
           </div>
-          <table class="heat" id="corrMatrix"></table>
+          <div class="chart" id="rollChart"></div>
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:18px">
-          <div class="plate">
-            <div class="plate-head">
-              <div class="plate-label">
-                <span class="plate-num">Regime</span>
-                <h3 class="plate-title" id="rollTitle">Rolling 60-Day Correlation</h3>
-              </div>
-              <div style="display:flex;align-items:center;gap:6px">
-                <select class="clean-sel" id="corrSelA" aria-label="Asset Y (Dependent)"></select>
-                <span style="color:var(--mute);font-size:12px">vs</span>
-                <select class="clean-sel" id="corrSelB" aria-label="Asset X (Driver)"></select>
-              </div>
+        <div class="plate">
+          <div class="plate-head">
+            <div class="plate-label">
+              <span class="plate-num">Hedge Beta</span>
+              <h3 class="plate-title" id="betaTitle">Daily Sensitivity Scatter</h3>
             </div>
-            <div class="chart" id="rollChart"></div>
+            <span class="sec-note mono" id="betaStats"></span>
           </div>
-
-          <div class="plate">
-            <div class="plate-head">
-              <div class="plate-label">
-                <span class="plate-num">Hedge Beta</span>
-                <h3 class="plate-title" id="betaTitle">Daily Sensitivity Scatter</h3>
-              </div>
-              <span class="sec-note mono" id="betaStats"></span>
-            </div>
-            <div class="chart" id="scatterChart"></div>
-          </div>
+          <div class="chart" id="scatterChart"></div>
         </div>
       </div>
     </section>
