@@ -3,88 +3,122 @@
   const $$ = (s) => [...document.querySelectorAll(s)];
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;",
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
     }[c]));
 
   const REPO = "jiawenlee297-sggg/krw-rates-desk";
   const WORKFLOW = "refresh.yml";
-  const LS_CSV = "krw-desk-csv-v1";
-  const LS_SAVED = "krw-desk-saved-spreads-v1";
-  const LS_THEME = "krw-desk-theme-v1";
-  const LS_PAT = "krw-desk-gh-pat-v1";
+  const LS_CSV = "krw-desk-csv-v2";
+  const LS_THEME = "krw-desk-theme-v2";
+  const LS_PAT = "krw-desk-pat-v2";
 
+  // ---------- App State
   let D = null;
   let S = {};
-  let lbMode = 252; // number of trading days, 0 = all, 'custom' = date range
+  let activeView = "brief";
+  let lbMode = 252; // trading days, 0 = all, 'custom' = dateFrom..dateTo
   let dateFrom = "";
   let dateTo = "";
-  let curveMode = "ktb"; // ktb | vs_ust | spread
-  let selectedSpread = null;
-  let sortCol = "z";
-  let sortDir = -1;
-  let newsTag = "All";
-  let newsQuery = "";
-  let newsAll = false;
-  let rvRows = [];
+  let briefCurveView = "curves"; // curves | ust | shifts
+  let fullCurveView = "all"; // all | ktb | irs | ccs | krus
+  let newsCat = "All";
+  let wireExpanded = false;
+
+  // RV Workbench state
+  let rvMode = "tenor"; // tenor | fly | xasset
+  let rvCurve = "KTB";
+  let rvLegA = "3Y";
+  let rvLegB = "10Y";
+  let rvFlyLegs = ["2Y", "5Y", "10Y"];
+  let rvXType = "bs"; // bs | asw | basis | krus | carry
+  let rvXTenor = "5Y";
+  let rvFlipped = false;
+  let rvShowMA = false;
+  let rvCatFilter = "All";
+  let rvSortCol = "z";
+  let rvSortDir = -1;
+  let rvSelectedScreenerId = null;
+
+  // Correlation state
+  let corrY = "KTB10Y";
+  let corrX = "UST10Y";
+
+  // Trade Ideas state
+  let ideasCatFilter = "All";
+  let cachedIdeas = [];
 
   const NAMES = {
     KTB1Y: "KTB 1Y", KTB2Y: "KTB 2Y", KTB3Y: "KTB 3Y", KTB5Y: "KTB 5Y",
     KTB10Y: "KTB 10Y", KTB20Y: "KTB 20Y", KTB30Y: "KTB 30Y",
+    IRS1Y: "IRS 1Y", IRS2Y: "IRS 2Y", IRS3Y: "IRS 3Y", IRS4Y: "IRS 4Y",
+    IRS5Y: "IRS 5Y", IRS7Y: "IRS 7Y", IRS10Y: "IRS 10Y", IRS15Y: "IRS 15Y",
+    CCS1Y: "CCS 1Y", CCS2Y: "CCS 2Y", CCS3Y: "CCS 3Y", CCS5Y: "CCS 5Y",
+    CCS7Y: "CCS 7Y", CCS10Y: "CCS 10Y",
+    CD91: "CD 91D", CP91: "CP 91D", MSB1Y: "MSB 1Y", MSB2Y: "MSB 2Y", CORP3Y: "Corp 3Y AA-",
+    CALL: "Call O/N",
     UST3M: "UST 3M", UST1Y: "UST 1Y", UST2Y: "UST 2Y", UST3Y: "UST 3Y",
     UST5Y: "UST 5Y", UST10Y: "UST 10Y", UST20Y: "UST 20Y", UST30Y: "UST 30Y",
-    CD91: "CD 91D", CALL: "Call O/N", SOFR: "SOFR O/N", SOFR30: "SOFR 30D", SOFR90: "SOFR 90D",
+    SOFR: "SOFR O/N", SOFR30: "SOFR 30D", SOFR90: "SOFR 90D",
     KTBF3Y: "KTBF 3Y", KTBF10Y: "KTBF 10Y",
     USDKRW: "USDKRW", KOSPI: "KOSPI", DXY: "DXY",
   };
-  const nm = (k) => NAMES[k] || k.replace(/^(IRS|CCS)/, "$1 ");
+  const nm = (k) => NAMES[k] || k;
 
-  const LEVELS = [
-    ["KTB1Y", "%"], ["KTB2Y", "%"], ["KTB3Y", "%"], ["KTB5Y", "%"],
-    ["KTB10Y", "%"], ["KTB20Y", "%"], ["KTB30Y", "%"], ["CD91", "%"],
-    ["KTBF3Y", "px"], ["KTBF10Y", "px"],
-    ["UST2Y", "%"], ["UST5Y", "%"], ["UST10Y", "%"], ["UST30Y", "%"],
-    ["SOFR", "%"], ["USDKRW", "fx"], ["KOSPI", "ix"], ["DXY", "fx"],
-    ["IRS2Y", "%"], ["IRS5Y", "%"], ["IRS10Y", "%"],
-    ["CCS2Y", "%"], ["CCS5Y", "%"], ["CCS10Y", "%"],
+  const TENOR_ORDER = ["1Y", "2Y", "3Y", "4Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"];
+  const tenorNum = (t) => parseInt(t, 10) || 0;
+
+  const CORR_ASSETS = [
+    ["KOSPI", "pct"], ["USDKRW", "pct"], ["KTBF3Y", "pct"], ["KTBF10Y", "pct"],
+    ["KTB3Y", "bp"], ["KTB10Y", "bp"], ["IRS5Y", "bp"], ["CCS5Y", "bp"],
+    ["UST2Y", "bp"], ["UST10Y", "bp"], ["SOFR", "bp"], ["DXY", "pct"],
   ];
 
-  const SPREADS = [
-    { id: "ktb2s10s", g: "Curve", n: "KTB 2s10s", f: ["KTB10Y", "KTB2Y"], t: "curve", lo: "2Y", hi: "10Y", ins: "KTB" },
-    { id: "ktb3s10s", g: "Curve", n: "KTB 3s10s", f: ["KTB10Y", "KTB3Y"], t: "curve", lo: "3Y", hi: "10Y", ins: "KTB" },
-    { id: "ktb2s5s", g: "Curve", n: "KTB 2s5s", f: ["KTB5Y", "KTB2Y"], t: "curve", lo: "2Y", hi: "5Y", ins: "KTB" },
-    { id: "ktb5s10s", g: "Curve", n: "KTB 5s10s", f: ["KTB10Y", "KTB5Y"], t: "curve", lo: "5Y", hi: "10Y", ins: "KTB" },
-    { id: "ktb10s30s", g: "Curve", n: "KTB 10s30s", f: ["KTB30Y", "KTB10Y"], t: "curve", lo: "10Y", hi: "30Y", ins: "KTB" },
-    { id: "ktb2510", g: "Fly", n: "KTB 2s5s10s fly", fly: ["KTB2Y", "KTB5Y", "KTB10Y"], t: "fly" },
-    { id: "ktb3510", g: "Fly", n: "KTB 3s5s10s fly", fly: ["KTB3Y", "KTB5Y", "KTB10Y"], t: "fly" },
-    { id: "krus2", g: "Cross-Mkt", n: "KTB 2Y − UST 2Y", f: ["KTB2Y", "UST2Y"], t: "xmkt", ten: "2Y" },
-    { id: "krus5", g: "Cross-Mkt", n: "KTB 5Y − UST 5Y", f: ["KTB5Y", "UST5Y"], t: "xmkt", ten: "5Y" },
-    { id: "krus10", g: "Cross-Mkt", n: "KTB 10Y − UST 10Y", f: ["KTB10Y", "UST10Y"], t: "xmkt", ten: "10Y" },
-    { id: "krus30", g: "Cross-Mkt", n: "KTB 30Y − UST 30Y", f: ["KTB30Y", "UST30Y"], t: "xmkt", ten: "30Y" },
-    { id: "carry3", g: "Carry", n: "KTB 3Y − CD 91D", f: ["KTB3Y", "CD91"], t: "carry" },
-    { id: "irs2s10s", g: "Swaps", n: "IRS 2s10s", f: ["IRS10Y", "IRS2Y"], t: "curve", lo: "2Y", hi: "10Y", ins: "IRS" },
-    { id: "ccs2s10s", g: "Swaps", n: "CCS 2s10s", f: ["CCS10Y", "CCS2Y"], t: "curve", lo: "2Y", hi: "10Y", ins: "CCS" },
-    { id: "bs2", g: "Swaps", n: "Bond-swap 2Y (IRS−KTB)", f: ["IRS2Y", "KTB2Y"], t: "bs", ten: "2Y" },
-    { id: "bs5", g: "Swaps", n: "Bond-swap 5Y (IRS−KTB)", f: ["IRS5Y", "KTB5Y"], t: "bs", ten: "5Y" },
-    { id: "bs10", g: "Swaps", n: "Bond-swap 10Y (IRS−KTB)", f: ["IRS10Y", "KTB10Y"], t: "bs", ten: "10Y" },
-    { id: "asw5", g: "Swaps", n: "Asset swap 5Y (KTB−CCS)", f: ["KTB5Y", "CCS5Y"], t: "asw", ten: "5Y" },
-    { id: "asw10", g: "Swaps", n: "Asset swap 10Y (KTB−CCS)", f: ["KTB10Y", "CCS10Y"], t: "asw", ten: "10Y" },
-    { id: "basis5", g: "Swaps", n: "Swap basis 5Y (IRS−CCS)", f: ["IRS5Y", "CCS5Y"], t: "basis", ten: "5Y" },
+  // Canonical RV Universe for Screener & Trade Ideas
+  const RV_UNIVERSE = [
+    // KTB curve & flies
+    { id: "ktb1s3s", cat: "Curve", t: "curve", ins: "KTB", lo: "1Y", hi: "3Y", n: "KTB 1s3s", legs: [["KTB3Y", 1], ["KTB1Y", -1]] },
+    { id: "ktb2s5s", cat: "Curve", t: "curve", ins: "KTB", lo: "2Y", hi: "5Y", n: "KTB 2s5s", legs: [["KTB5Y", 1], ["KTB2Y", -1]] },
+    { id: "ktb2s10s", cat: "Curve", t: "curve", ins: "KTB", lo: "2Y", hi: "10Y", n: "KTB 2s10s", legs: [["KTB10Y", 1], ["KTB2Y", -1]] },
+    { id: "ktb3s10s", cat: "Curve", t: "curve", ins: "KTB", lo: "3Y", hi: "10Y", n: "KTB 3s10s", legs: [["KTB10Y", 1], ["KTB3Y", -1]] },
+    { id: "ktb5s10s", cat: "Curve", t: "curve", ins: "KTB", lo: "5Y", hi: "10Y", n: "KTB 5s10s", legs: [["KTB10Y", 1], ["KTB5Y", -1]] },
+    { id: "ktb10s30s", cat: "Curve", t: "curve", ins: "KTB", lo: "10Y", hi: "30Y", n: "KTB 10s30s", legs: [["KTB30Y", 1], ["KTB10Y", -1]] },
+    { id: "ktb2510", cat: "Curve", t: "fly", ins: "KTB", n: "KTB 2s5s10s Fly", legs: [["KTB5Y", 2], ["KTB2Y", -1], ["KTB10Y", -1]] },
+    { id: "ktb3510", cat: "Curve", t: "fly", ins: "KTB", n: "KTB 3s5s10s Fly", legs: [["KTB5Y", 2], ["KTB3Y", -1], ["KTB10Y", -1]] },
+    // IRS & CCS curves
+    { id: "irs1s3s", cat: "Curve", t: "curve", ins: "IRS", lo: "1Y", hi: "3Y", n: "IRS 1s3s", legs: [["IRS3Y", 1], ["IRS1Y", -1]] },
+    { id: "irs1s5s", cat: "Curve", t: "curve", ins: "IRS", lo: "1Y", hi: "5Y", n: "IRS 1s5s", legs: [["IRS5Y", 1], ["IRS1Y", -1]] },
+    { id: "irs3s5s", cat: "Curve", t: "curve", ins: "IRS", lo: "3Y", hi: "5Y", n: "IRS 3s5s", legs: [["IRS5Y", 1], ["IRS3Y", -1]] },
+    { id: "irs135", cat: "Curve", t: "fly", ins: "IRS", n: "IRS 1s3s5s Fly", legs: [["IRS3Y", 2], ["IRS1Y", -1], ["IRS5Y", -1]] },
+    { id: "irs2s10s", cat: "Curve", t: "curve", ins: "IRS", lo: "2Y", hi: "10Y", n: "IRS 2s10s", legs: [["IRS10Y", 1], ["IRS2Y", -1]] },
+    { id: "ccs1s3s", cat: "Curve", t: "curve", ins: "CCS", lo: "1Y", hi: "3Y", n: "CCS 1s3s", legs: [["CCS3Y", 1], ["CCS1Y", -1]] },
+    { id: "ccs1s5s", cat: "Curve", t: "curve", ins: "CCS", lo: "1Y", hi: "5Y", n: "CCS 1s5s", legs: [["CCS5Y", 1], ["CCS1Y", -1]] },
+    { id: "ccs3s5s", cat: "Curve", t: "curve", ins: "CCS", lo: "3Y", hi: "5Y", n: "CCS 3s5s", legs: [["CCS5Y", 1], ["CCS3Y", -1]] },
+    // Bond-Swap Spreads (IRS - KTB)
+    { id: "bs1", cat: "Bond-Swap", t: "bs", ten: "1Y", n: "Bond-Swap 1Y (IRS−KTB)", legs: [["IRS1Y", 1], ["KTB1Y", -1]] },
+    { id: "bs3", cat: "Bond-Swap", t: "bs", ten: "3Y", n: "Bond-Swap 3Y (IRS−KTB)", legs: [["IRS3Y", 1], ["KTB3Y", -1]] },
+    { id: "bs5", cat: "Bond-Swap", t: "bs", ten: "5Y", n: "Bond-Swap 5Y (IRS−KTB)", legs: [["IRS5Y", 1], ["KTB5Y", -1]] },
+    { id: "bs10", cat: "Bond-Swap", t: "bs", ten: "10Y", n: "Bond-Swap 10Y (IRS−KTB)", legs: [["IRS10Y", 1], ["KTB10Y", -1]] },
+    // Asset-Swap Spreads (KTB - CCS)
+    { id: "asw1", cat: "Asset-Swap", t: "asw", ten: "1Y", n: "Asset-Swap 1Y (KTB−CCS)", legs: [["KTB1Y", 1], ["CCS1Y", -1]] },
+    { id: "asw3", cat: "Asset-Swap", t: "asw", ten: "3Y", n: "Asset-Swap 3Y (KTB−CCS)", legs: [["KTB3Y", 1], ["CCS3Y", -1]] },
+    { id: "asw5", cat: "Asset-Swap", t: "asw", ten: "5Y", n: "Asset-Swap 5Y (KTB−CCS)", legs: [["KTB5Y", 1], ["CCS5Y", -1]] },
+    { id: "asw10", cat: "Asset-Swap", t: "asw", ten: "10Y", n: "Asset-Swap 10Y (KTB−CCS)", legs: [["KTB10Y", 1], ["CCS10Y", -1]] },
+    // Swap Basis (IRS - CCS)
+    { id: "basis1", cat: "Basis", t: "basis", ten: "1Y", n: "Swap Basis 1Y (IRS−CCS)", legs: [["IRS1Y", 1], ["CCS1Y", -1]] },
+    { id: "basis3", cat: "Basis", t: "basis", ten: "3Y", n: "Swap Basis 3Y (IRS−CCS)", legs: [["IRS3Y", 1], ["CCS3Y", -1]] },
+    { id: "basis5", cat: "Basis", t: "basis", ten: "5Y", n: "Swap Basis 5Y (IRS−CCS)", legs: [["IRS5Y", 1], ["CCS5Y", -1]] },
+    // Cross-Market & Carry
+    { id: "krus2", cat: "Cross-Mkt", t: "krus", ten: "2Y", n: "KTB 2Y − UST 2Y", legs: [["KTB2Y", 1], ["UST2Y", -1]] },
+    { id: "krus5", cat: "Cross-Mkt", t: "krus", ten: "5Y", n: "KTB 5Y − UST 5Y", legs: [["KTB5Y", 1], ["UST5Y", -1]] },
+    { id: "krus10", cat: "Cross-Mkt", t: "krus", ten: "10Y", n: "KTB 10Y − UST 10Y", legs: [["KTB10Y", 1], ["UST10Y", -1]] },
+    { id: "krus30", cat: "Cross-Mkt", t: "krus", ten: "30Y", n: "KTB 30Y − UST 30Y", legs: [["KTB30Y", 1], ["UST30Y", -1]] },
+    { id: "carry3", cat: "Cross-Mkt", t: "carry", ten: "3Y", n: "KTB 3Y − CD 91D (Carry)", legs: [["KTB3Y", 1], ["CD91", -1]] },
+    { id: "carryirs1", cat: "Cross-Mkt", t: "carry", ten: "1Y", n: "IRS 1Y − CD 91D", legs: [["IRS1Y", 1], ["CD91", -1]] },
+    { id: "credit3", cat: "Cross-Mkt", t: "credit", ten: "3Y", n: "Corp 3Y AA− − KTB 3Y", legs: [["CORP3Y", 1], ["KTB3Y", -1]] },
   ];
 
-  const CORR_KEYS = [
-    ["KTB3Y", "bp"], ["KTB10Y", "bp"], ["KTB30Y", "bp"],
-    ["KTBF3Y", "pct"], ["KTBF10Y", "pct"],
-    ["UST2Y", "bp"], ["UST10Y", "bp"],
-    ["USDKRW", "pct"], ["KOSPI", "pct"], ["DXY", "pct"],
-    ["IRS5Y", "bp"], ["CCS5Y", "bp"],
-  ];
-
-  // ---------- Window slicing
-  function cutWindow(pts) {
+  // ---------- Window Slicing & Math Utilities
+  function sliceWindow(pts) {
     if (!pts || !pts.length) return [];
     if (lbMode === "custom") {
       return pts.filter(([d]) => (!dateFrom || d >= dateFrom) && (!dateTo || d <= dateTo));
@@ -93,34 +127,30 @@
     return pts.slice(-lbMode);
   }
 
-  function chartWindow(pts) {
+  function chartSlice(pts) {
     if (!pts || !pts.length) return [];
     if (lbMode === "custom") {
-      return pts.filter(([d]) => (!dateFrom || d >= dateFrom));
+      return pts.filter(([d]) => !dateFrom || d >= dateFrom);
     }
     if (!lbMode || lbMode <= 0) return pts;
     return pts.slice(-lbMode);
   }
 
-  function windowLabel() {
-    if (lbMode === "custom") return `${dateFrom || "start"} to ${dateTo || "latest"}`;
-    const map = { 21: "1M", 63: "3M", 126: "6M", 252: "1Y", 504: "2Y", 0: "All" };
-    return map[lbMode] || `${lbMode}D`;
+  function lbLabel() {
+    if (lbMode === "custom") return `${dateFrom || "start"} → ${dateTo || "latest"}`;
+    const m = { 21: "1M", 63: "3M", 126: "6M", 252: "1Y", 504: "2Y", 0: "All" };
+    return m[lbMode] || `${lbMode}D`;
   }
 
-  // ---------- Series & Spread math
-  const toMap = (pts) => new Map(pts);
-
-  function computeSpread(legs) {
-    // legs: [{ key, w }] -> bp (multiplied by 100)
-    const active = legs.filter((l) => l.key && l.w !== 0 && S[l.key]?.data?.length);
-    if (!active.length) return null;
-    const maps = active.map((l) => ({ w: l.w, m: toMap(S[l.key].data) }));
-    const baseDates = S[active[0].key].data.map((p) => p[0]);
+  function computeLinearSpread(legs) {
+    // legs: [[key, weight], ...] -> returns [[date, bp], ...]
+    const valid = legs.filter(([k, w]) => k && w !== 0 && S[k]?.data?.length);
+    if (valid.length !== legs.length || !valid.length) return null;
+    const maps = valid.map(([k, w]) => ({ w, m: new Map(S[k].data) }));
+    const dates = S[valid[0][0]].data.map((p) => p[0]);
     const out = [];
-    for (const d of baseDates) {
-      let ok = true;
-      let sum = 0;
+    for (const d of dates) {
+      let ok = true, sum = 0;
       for (const { w, m } of maps) {
         if (!m.has(d)) { ok = false; break; }
         sum += w * m.get(d);
@@ -130,107 +160,153 @@
     return out;
   }
 
-  function spreadPts(sp) {
-    if (sp.fly) {
-      return computeSpread([
-        { key: sp.fly[1], w: 2 },
-        { key: sp.fly[0], w: -1 },
-        { key: sp.fly[2], w: -1 },
-      ]);
+  function calcRSI(vals, period = 14) {
+    if (vals.length <= period) return 50;
+    let gains = 0, losses = 0;
+    for (let i = vals.length - period; i < vals.length; i++) {
+      const diff = vals[i] - vals[i - 1];
+      if (diff > 0) gains += diff;
+      else losses -= diff;
     }
-    return computeSpread([
-      { key: sp.f[0], w: 1 },
-      { key: sp.f[1], w: -1 },
-    ]);
+    if (losses === 0) return 100;
+    const rs = (gains / period) / (losses / period);
+    return 100 - 100 / (1 + rs);
   }
 
-  function calcStats(pts) {
-    const w0 = cutWindow(pts);
-    const w = w0.length >= 10 ? w0 : pts.slice(-Math.min(pts.length, 20));
+  function calcHalfLife(vals) {
+    // Ornstein-Uhlenbeck AR(1) on Δy_t = a + b * y_{t-1}
+    const n = vals.length - 1;
+    if (n < 20) return null;
+    let sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (let i = 0; i < n; i++) {
+      const x = vals[i], y = vals[i + 1] - vals[i];
+      sx += x; sy += y; sxx += x * x; sxy += x * y;
+    }
+    const denom = n * sxx - sx * sx;
+    if (!denom) return null;
+    const b = (n * sxy - sx * sy) / denom;
+    if (b >= -0.001 || b <= -1.9) return null;
+    const hl = -Math.log(2) / Math.log(1 + b);
+    return hl > 0 && hl < 400 ? hl : null;
+  }
+
+  function rollingMA(pts, n) {
+    const out = [];
+    let sum = 0;
+    for (let i = 0; i < pts.length; i++) {
+      sum += pts[i][1];
+      if (i >= n) sum -= pts[i - n][1];
+      if (i >= n - 1) out.push([pts[i][0], +(sum / n).toFixed(2)]);
+    }
+    return out;
+  }
+
+  function analyzeSpread(pts) {
+    if (!pts || pts.length < 15) return null;
+    const w0 = sliceWindow(pts);
+    const w = w0.length >= 12 ? w0 : pts.slice(-Math.min(pts.length, 20));
     const vals = w.map((p) => p[1]);
+    const allVals = pts.map((p) => p[1]);
     const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
-    const sd = Math.sqrt(
-      vals.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, vals.length - 1)
-    );
+    const sd = Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, vals.length - 1));
     const last = pts[pts.length - 1][1];
     const z = sd ? (last - mean) / sd : 0;
+    const z5 = pts.length > 5 && sd ? (pts[pts.length - 6][1] - mean) / sd : z;
     const pct = (vals.filter((x) => x <= last).length / vals.length) * 100;
     const back = (k) => (pts.length > k ? last - pts[pts.length - 1 - k][1] : null);
+    const rsi = calcRSI(allVals, 14);
+    const hl = calcHalfLife(vals);
+
+    // 20D moving average
+    const ma20 = allVals.length >= 20 ? allVals.slice(-20).reduce((a, b) => a + b, 0) / 20 : mean;
+    const ma60 = allVals.length >= 60 ? allVals.slice(-60).reduce((a, b) => a + b, 0) / 60 : mean;
+
+    // Historical 20D reversion hit-rate from ±1.75σ breaches
     let hits = 0, tot = 0;
     if (sd > 0) {
       for (let i = 0; i < vals.length - 20; i++) {
         const zi = (vals[i] - mean) / sd;
-        if (Math.abs(zi) >= 2 && (i === 0 || Math.abs((vals[i - 1] - mean) / sd) < 2)) {
+        if (Math.abs(zi) >= 1.75 && (i === 0 || Math.abs((vals[i - 1] - mean) / sd) < 1.75)) {
           tot++;
           for (let j = i + 1; j <= i + 20; j++) {
-            if (Math.abs((vals[j] - mean) / sd) <= 1) { hits++; break; }
+            if (Math.abs((vals[j] - mean) / sd) <= 0.75) { hits++; break; }
           }
         }
       }
     }
-    const z5 = pts.length > 5 && sd ? (pts[pts.length - 6][1] - mean) / sd : z;
-    return { w, m: mean, sd, last, z, pct, d1: back(1), d5: back(5), rev: tot ? hits / tot : null, tot, z5 };
-  }
 
-  const sigLevel = (z) => (Math.abs(z) >= 2 ? 2 : Math.abs(z) >= 1 ? 1 : 0);
-
-  function buildIdea(sp, st) {
-    const lvl = sigLevel(st.z);
-    if (!lvl) return null;
-    const wide = st.z > 0;
-    const mom =
-      Math.abs(st.z) > Math.abs(st.z5)
-        ? "still extending over the last week — consider scaling in or waiting for a turn"
-        : "already mean-reverting from the extreme over the last week";
-    let trade = "";
-    switch (sp.t) {
-      case "curve":
-        trade = wide
-          ? `Flattener: receive/buy ${sp.ins} ${sp.hi}, pay/sell ${sp.lo} (DV01-neutral).`
-          : `Steepener: pay/sell ${sp.ins} ${sp.hi}, receive/buy ${sp.lo} (DV01-neutral).`;
-        break;
-      case "fly":
-        trade = wide
-          ? "Belly cheap vs wings: receive/buy belly vs pay/sell 50/50 DV01 wings."
-          : "Belly rich vs wings: pay/sell belly vs receive/buy 50/50 DV01 wings.";
-        break;
-      case "xmkt":
-        trade = wide
-          ? `KTB ${sp.ten} cheap vs UST ${sp.ten}: receive KTB vs pay UST (factor in KRW/USD FX hedge carry).`
-          : `KTB ${sp.ten} rich vs UST ${sp.ten}: pay KTB vs receive UST (watch BOK–Fed divergence).`;
-        break;
-      case "carry":
-        trade = wide
-          ? "3Y carry over CD 91D is stretched wide: favours receiving 3Y / long KTBF 3Y."
-          : "3Y carry over CD 91D is compressed: front-end carry trades are less attractive.";
-        break;
-      case "bs":
-        trade = wide
-          ? `Bond-swap wide: receive ${sp.ten} IRS, sell ${sp.ten} KTB.`
-          : `Bond-swap tight: buy ${sp.ten} KTB, pay ${sp.ten} IRS.`;
-        break;
-      case "asw":
-        trade = wide
-          ? `Asset-swap pickup rich: buy ${sp.ten} KTB, pay ${sp.ten} CCS.`
-          : `Asset-swap pickup thin: sell ${sp.ten} KTB, receive ${sp.ten} CCS.`;
-        break;
-      case "basis":
-        trade = wide
-          ? `IRS high vs CCS: receive ${sp.ten} IRS, pay ${sp.ten} CCS.`
-          : `IRS low vs CCS: pay ${sp.ten} IRS, receive ${sp.ten} CCS.`;
-        break;
-    }
     return {
-      lvl,
-      trade,
-      text: `${sp.n} is ${Math.abs(st.z).toFixed(1)} SD ${wide ? "wide" : "tight"} of its ${windowLabel()} mean (${st.last.toFixed(1)} vs ${st.m.toFixed(1)} bp), ${mom}.`,
-      tgt: st.m,
-      stop: st.m + Math.sign(st.z) * 3 * st.sd,
+      w, mean, sd, last, z, z5, pct,
+      d1: back(1), d5: back(5), d20: back(20),
+      rsi, hl, ma20, ma60,
+      rev: tot ? hits / tot : null, tot,
+      p1: mean + sd, m1: mean - sd,
+      p2: mean + 2 * sd, m2: mean - 2 * sd,
     };
   }
 
-  // ---------- SVG Line Chart Engine
-  function lineChart(el, lines, opt = {}) {
+  function quickBacktest(pts, win = 60, entryZ = 1.75, exitZ = 0.4, stopZ = 3.2, maxHold = 25, cost = 0.8) {
+    if (!pts || pts.length <= win + 15) return null;
+    let pos = 0, entryPx = 0, hold = 0, cum = 0;
+    const trades = [], daily = [];
+    for (let i = win; i < pts.length; i++) {
+      const sl = pts.slice(i - win, i);
+      const m = sl.reduce((a, b) => a + b[1], 0) / win;
+      const sd = Math.sqrt(sl.reduce((a, b) => a + (b[1] - m) ** 2, 0) / (win - 1)) || 1e-6;
+      const px = pts[i][1], prev = pts[i - 1][1], z = (px - m) / sd;
+      let dm = 0;
+      if (pos !== 0) {
+        dm = pos * (px - prev);
+        cum += dm;
+        hold++;
+        const hitT = (pos === -1 && z <= exitZ) || (pos === 1 && z >= -exitZ);
+        const hitS = (pos === -1 && z >= stopZ) || (pos === 1 && z <= -stopZ);
+        if (hitT || hitS || hold >= maxHold || i === pts.length - 1) {
+          cum -= cost;
+          dm -= cost;
+          trades.push({ pnl: pos * (px - entryPx) - cost, hold });
+          pos = 0; hold = 0;
+        }
+      } else {
+        if (z >= entryZ) { pos = -1; entryPx = px; hold = 0; }
+        else if (z <= -entryZ) { pos = 1; entryPx = px; hold = 0; }
+      }
+      daily.push(dm);
+    }
+    if (!trades.length) return { n: 0, winRate: 0, avgPnl: 0, avgHold: 0, sharpe: 0, totalPnl: 0 };
+    const wins = trades.filter((t) => t.pnl > 0).length;
+    const dm = daily.reduce((a, b) => a + b, 0) / daily.length;
+    const dsd = Math.sqrt(daily.reduce((a, b) => a + (b - dm) ** 2, 0) / Math.max(1, daily.length - 1));
+    return {
+      n: trades.length,
+      winRate: (wins / trades.length) * 100,
+      avgPnl: trades.reduce((a, t) => a + t.pnl, 0) / trades.length,
+      avgHold: trades.reduce((a, t) => a + t.hold, 0) / trades.length,
+      sharpe: dsd ? (dm / dsd) * Math.sqrt(252) : 0,
+      totalPnl: cum,
+    };
+  }
+
+  function nearestVal(pts, daysAgo) {
+    if (!pts || !pts.length) return null;
+    const target = Date.parse(pts[pts.length - 1][0]) - daysAgo * 864e5;
+    for (let i = pts.length - 1; i >= 0; i--) {
+      if (Date.parse(pts[i][0]) <= target) return pts[i][1];
+    }
+    return null;
+  }
+
+  function fmtSign(v, d = 1, suf = "") {
+    if (v == null || isNaN(v)) return "–";
+    return `${v > 0 ? "+" : ""}${v.toFixed(d)}${suf}`;
+  }
+
+  function chgClass(v) {
+    return v > 0 ? "up" : v < 0 ? "dn" : "neutral";
+  }
+
+  // ---------- Crisp Editorial SVG Line Chart Engine
+  function drawLineChart(el, lines, opt = {}) {
     el.innerHTML = "";
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     el.appendChild(svg);
@@ -238,10 +314,10 @@
     tip.className = "tip";
     el.appendChild(tip);
 
-    const draw = () => {
+    const render = () => {
       const W = el.clientWidth || 560;
-      const H = opt.h || 250;
-      const L = 48, R = 12, T = 12, B = 24;
+      const H = opt.h || 240;
+      const L = 46, R = 14, T = 12, B = 24;
       svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
       svg.setAttribute("height", H);
 
@@ -251,41 +327,39 @@
         return;
       }
 
-      const xs = opt.cat ? lines[0].pts.map((_, i) => i) : all.map((p) => Date.parse(p[0]));
+      const cats = opt.cats || (opt.cat ? [...new Set(lines.flatMap((l) => l.pts.map((p) => p[0])))] : null);
+      const xs = opt.cat ? cats.map((_, i) => i) : all.map((p) => Date.parse(p[0]));
       const vals = all.map((p) => p[1]);
       if (opt.bands) {
         vals.push(opt.bands.m + 2.2 * opt.bands.sd, opt.bands.m - 2.2 * opt.bands.sd);
       }
-      let y0 = Math.min(...vals);
-      let y1 = Math.max(...vals);
+      let y0 = Math.min(...vals), y1 = Math.max(...vals);
       const pad = (y1 - y0) * 0.08 || 1;
-      y0 -= pad;
-      y1 += pad;
-      const x0 = Math.min(...xs);
-      const x1 = Math.max(...xs);
+      y0 -= pad; y1 += pad;
+      const x0 = Math.min(...xs), x1 = Math.max(...xs);
       const X = (t) => L + ((W - L - R) * (t - x0)) / (x1 - x0 || 1);
       const Y = (v) => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
-      const xv = (p, i) => (opt.cat ? i : Date.parse(p[0]));
+      const xv = (p) => (opt.cat ? cats.indexOf(p[0]) : Date.parse(p[0]));
 
       let h = "";
-      const ticks = (n) => {
+      const tickStep = (n) => {
         const s = (y1 - y0) / n;
-        const mag = 10 ** Math.floor(Math.log10(s));
+        const mag = 10 ** Math.floor(Math.log10(s || 1));
         const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= s) || s;
         const out = [];
         for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) out.push(+v.toFixed(6));
         return out;
       };
 
-      for (const v of ticks(5)) {
+      for (const v of tickStep(5)) {
         const yy = Y(v).toFixed(1);
-        h += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--line)" stroke-width="1"/>`;
-        h += `<text x="${L - 7}" y="${+yy + 4}" text-anchor="end" font-size="11" font-family="var(--font-mono)" fill="var(--mute)">${opt.fmt ? opt.fmt(v) : v}</text>`;
+        h += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--hair)" stroke-width="1"/>`;
+        h += `<text x="${L - 7}" y="${+yy + 4}" text-anchor="end" font-size="10.5" font-family="var(--font-mono)" fill="var(--mute)">${opt.fmt ? opt.fmt(v) : v}</text>`;
       }
 
       if (opt.cat) {
-        lines[0].pts.forEach((p, i) => {
-          h += `<text x="${X(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="var(--mute)">${esc(p[0])}</text>`;
+        cats.forEach((c, i) => {
+          h += `<text x="${X(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--mute)">${esc(c)}</text>`;
         });
       } else {
         const n = Math.max(2, Math.floor((W - L - R) / 95));
@@ -293,12 +367,10 @@
           const t = x0 + ((x1 - x0) * i) / n;
           const d = new Date(t);
           const lbl = d.toLocaleDateString(undefined, {
-            month: "short",
-            year: "2-digit",
-            ...(x1 - x0 < 1.2e10 ? { day: "numeric" } : {}),
+            month: "short", year: "2-digit", ...(x1 - x0 < 1.2e10 ? { day: "numeric" } : {}),
           });
           const anc = i === 0 ? "start" : i === n ? "end" : "middle";
-          h += `<text x="${X(t).toFixed(1)}" y="${H - 6}" text-anchor="${anc}" font-size="11" font-family="var(--font-mono)" fill="var(--mute)">${lbl}</text>`;
+          h += `<text x="${X(t).toFixed(1)}" y="${H - 6}" text-anchor="${anc}" font-size="10.5" font-family="var(--font-mono)" fill="var(--mute)">${lbl}</text>`;
         }
       }
 
@@ -307,28 +379,28 @@
         h += `<rect x="${L}" width="${W - L - R}" y="${Y(m + 2 * sd)}" height="${Math.max(0, Y(m - 2 * sd) - Y(m + 2 * sd))}" fill="var(--band2)"/>`;
         h += `<rect x="${L}" width="${W - L - R}" y="${Y(m + sd)}" height="${Math.max(0, Y(m - sd) - Y(m + sd))}" fill="var(--band1)"/>`;
         for (const k of [2, -2]) {
-          h += `<line x1="${L}" x2="${W - R}" y1="${Y(m + k * sd)}" y2="${Y(m + k * sd)}" stroke="var(--accent)" stroke-dasharray="4 3" stroke-width="1.2"/>`;
+          h += `<line x1="${L}" x2="${W - R}" y1="${Y(m + k * sd)}" y2="${Y(m + k * sd)}" stroke="var(--red)" stroke-dasharray="4 3" stroke-width="1.1" opacity="0.8"/>`;
         }
-        h += `<line x1="${L}" x2="${W - R}" y1="${Y(m)}" y2="${Y(m)}" stroke="var(--mute)" stroke-width="1.2"/>`;
+        h += `<line x1="${L}" x2="${W - R}" y1="${Y(m)}" y2="${Y(m)}" stroke="var(--mute)" stroke-width="1.1"/>`;
       }
 
       if (opt.zero && y0 < 0 && y1 > 0) {
-        h += `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line-strong)" stroke-width="1.2"/>`;
+        h += `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--rule)" stroke-width="1.2"/>`;
       }
 
       for (const l of lines) {
         if (!l.pts.length) continue;
         const dPath = l.pts
-          .map((p, i) => (i ? "L" : "M") + X(xv(p, i)).toFixed(1) + "," + Y(p[1]).toFixed(1))
+          .map((p, i) => (i ? "L" : "M") + X(xv(p)).toFixed(1) + "," + Y(p[1]).toFixed(1))
           .join("");
-        h += `<path d="${dPath}" fill="none" stroke="${l.c}" stroke-width="${l.w || 2}" ${l.dash ? 'stroke-dasharray="5 4"' : ""} stroke-linejoin="round"/>`;
+        h += `<path d="${dPath}" fill="none" stroke="${l.c}" stroke-width="${l.w || 2}" ${l.dash ? 'stroke-dasharray="5 3"' : ""} stroke-linejoin="round"/>`;
         if (opt.cat) {
-          l.pts.forEach((p, i) => {
-            h += `<circle cx="${X(i).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="3.8" fill="${l.c}" stroke="var(--panel)" stroke-width="1.8"/>`;
+          l.pts.forEach((p) => {
+            h += `<circle cx="${X(xv(p)).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="3.4" fill="${l.c}" stroke="var(--paper)" stroke-width="1.5"/>`;
           });
         } else {
           const lp = l.pts[l.pts.length - 1];
-          h += `<circle cx="${X(xv(lp)).toFixed(1)}" cy="${Y(lp[1]).toFixed(1)}" r="3.8" fill="${l.c}" stroke="var(--panel)" stroke-width="1.8"/>`;
+          h += `<circle cx="${X(xv(lp)).toFixed(1)}" cy="${Y(lp[1]).toFixed(1)}" r="3.4" fill="${l.c}" stroke="var(--paper)" stroke-width="1.5"/>`;
         }
       }
 
@@ -336,37 +408,35 @@
       h += `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="hit"/>`;
       svg.innerHTML = h;
 
-      const hit = svg.querySelector("#hit");
-      const xh = svg.querySelector("#xh");
-      const base = lines[0].pts;
+      const hit = svg.querySelector("#hit"), xh = svg.querySelector("#xh");
+      const basePts = opt.cat ? cats.map((c) => [c, 0]) : lines[0].pts;
       hit.addEventListener("pointermove", (e) => {
-        const r = svg.getBoundingClientRect();
-        const px = ((e.clientX - r.left) * W) / r.width;
+        const rect = svg.getBoundingClientRect();
+        const px = ((e.clientX - rect.left) * W) / rect.width;
         let bi = 0, bd = 1e18;
-        base.forEach((p, i) => {
-          const d = Math.abs(X(xv(p, i)) - px);
+        basePts.forEach((p, i) => {
+          const d = Math.abs(X(xv(p)) - px);
           if (d < bd) { bd = d; bi = i; }
         });
-        const p = base[bi];
-        const xx = X(xv(p, bi));
-        xh.setAttribute("x1", xx);
-        xh.setAttribute("x2", xx);
-        xh.setAttribute("visibility", "visible");
+        const keyX = basePts[bi][0];
+        const xx = X(xv(basePts[bi]));
+        xh.setAttribute("x1", xx); xh.setAttribute("x2", xx); xh.setAttribute("visibility", "visible");
         const fmt = opt.fmt || ((v) => v.toFixed(2));
         const rowsHtml = lines
           .map((l) => {
-            const q = opt.cat ? l.pts[bi] : l.pts.find((z) => z[0] === p[0]);
+            const q = l.pts.find((z) => z[0] === keyX);
             return q ? `<div><span style="color:${l.c}">■</span> ${esc(l.n)}: <b>${fmt(q[1])}</b></div>` : "";
           })
           .join("");
-        const zHtml = opt.bands
-          ? `<div style="color:var(--mute);margin-top:2px">Z-score: <b>${((p[1] - opt.bands.m) / (opt.bands.sd || 1)).toFixed(2)}</b></div>`
+        const p0 = lines[0].pts.find((z) => z[0] === keyX);
+        const zHtml = opt.bands && p0
+          ? `<div style="color:var(--mute);margin-top:2px">Z: <b>${((p0[1] - opt.bands.m) / (opt.bands.sd || 1)).toFixed(2)}σ</b></div>`
           : "";
-        tip.innerHTML = `<div style="color:var(--mute);margin-bottom:2px">${esc(p[0])}</div>${rowsHtml}${zHtml}`;
+        tip.innerHTML = `<div style="color:var(--mute);margin-bottom:2px">${esc(keyX)}</div>${rowsHtml}${zHtml}`;
         tip.style.display = "block";
-        const tx = xx * (r.width / W);
-        tip.style.left = Math.min(Math.max(4, tx + 12), Math.max(4, r.width - tip.offsetWidth - 4)) + "px";
-        tip.style.top = "10px";
+        const tx = xx * (rect.width / W);
+        tip.style.left = Math.min(Math.max(4, tx + 12), Math.max(4, rect.width - tip.offsetWidth - 4)) + "px";
+        tip.style.top = "8px";
       });
       hit.addEventListener("pointerleave", () => {
         tip.style.display = "none";
@@ -375,709 +445,960 @@
     };
 
     if (el._ro) el._ro.disconnect();
-    const ro = new ResizeObserver(draw);
+    const ro = new ResizeObserver(render);
     ro.observe(el);
     el._ro = ro;
+    render();
   }
 
-  function spark(pts) {
-    if (!pts || pts.length < 2) return "";
-    const v = pts.map((p) => p[1]);
-    const a = Math.min(...v), b = Math.max(...v);
-    const d = v
-      .map((y, i) => (i ? "L" : "M") + ((i / (v.length - 1)) * 100).toFixed(1) + "," + (26 - ((y - a) / (b - a || 1)) * 24).toFixed(1))
-      .join("");
-    return `<svg viewBox="0 0 100 28" preserveAspectRatio="none"><path d="${d}" fill="none" stroke="var(--blue)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
+  // ---------- Scatter + OLS Regression Chart (Hedge Beta)
+  function drawScatterChart(el, pts, opt = {}) {
+    el.innerHTML = "";
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    el.appendChild(svg);
+
+    const render = () => {
+      const W = el.clientWidth || 500;
+      const H = opt.h || 215;
+      const L = 46, R = 16, T = 14, B = 28;
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+      svg.setAttribute("height", H);
+
+      if (!pts || pts.length < 10) {
+        svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="var(--mute)" font-size="13">Not enough overlapping observations</text>`;
+        return;
+      }
+
+      const xs = pts.map((p) => p[2]); // X = driver
+      const ys = pts.map((p) => p[1]); // Y = dependent
+      let x0 = Math.min(...xs), x1 = Math.max(...xs);
+      let y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const px = (x1 - x0) * 0.1 || 1, py = (y1 - y0) * 0.1 || 1;
+      x0 -= px; x1 += px; y0 -= py; y1 += py;
+      const X = (v) => L + ((W - L - R) * (v - x0)) / (x1 - x0 || 1);
+      const Y = (v) => T + (H - T - B) * (1 - (v - y0) / (y1 - y0 || 1));
+
+      let h = "";
+      if (x0 < 0 && x1 > 0) h += `<line x1="${X(0)}" x2="${X(0)}" y1="${T}" y2="${H - B}" stroke="var(--rule)" stroke-width="1"/>`;
+      if (y0 < 0 && y1 > 0) h += `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--rule)" stroke-width="1"/>`;
+
+      // Axis labels
+      h += `<text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10.5" font-family="var(--font-mono)" fill="var(--mute)">${esc(opt.xLabel || "X")}</text>`;
+      h += `<text x="${L + 4}" y="${T + 10}" text-anchor="start" font-size="10.5" font-family="var(--font-mono)" fill="var(--mute)">${esc(opt.yLabel || "Y")}</text>`;
+
+      // Points (highlight most recent 10 sessions in carmine)
+      const cut = pts.length - 10;
+      pts.forEach((p, i) => {
+        const recent = i >= cut;
+        h += `<circle cx="${X(p[2]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="${recent ? 3.2 : 2.3}" fill="${recent ? "var(--red)" : "var(--blue)"}" opacity="${recent ? 0.9 : 0.42}"/>`;
+      });
+
+      // OLS regression line
+      if (opt.beta != null && opt.alpha != null) {
+        const ly0 = opt.alpha + opt.beta * x0;
+        const ly1 = opt.alpha + opt.beta * x1;
+        h += `<line x1="${X(x0).toFixed(1)}" y1="${Y(ly0).toFixed(1)}" x2="${X(x1).toFixed(1)}" y2="${Y(ly1).toFixed(1)}" stroke="var(--ink)" stroke-width="1.6" stroke-dasharray="5 3"/>`;
+      }
+
+      svg.innerHTML = h;
+    };
+
+    if (el._ro) el._ro.disconnect();
+    const ro = new ResizeObserver(render);
+    ro.observe(el);
+    el._ro = ro;
+    render();
   }
 
-  // ---------- Render: KPI Strip
-  function renderKpis() {
+  // ---------- View 1: Desk Brief
+  function renderTopTape() {
     const items = [
-      { k: "KTB3Y", label: "KTB 3Y", fmt: (v) => v.toFixed(3) + "%", dfmt: (d) => (d * 100).toFixed(1) + "bp" },
-      { k: "KTB10Y", label: "KTB 10Y", fmt: (v) => v.toFixed(3) + "%", dfmt: (d) => (d * 100).toFixed(1) + "bp" },
-      { spread: ["KTB10Y", "KTB3Y"], label: "KTB 3s10s", fmt: (v) => v.toFixed(1) + "bp", dfmt: (d) => d.toFixed(1) + "bp" },
-      { spread: ["KTB10Y", "UST10Y"], label: "KTB10 − UST10", fmt: (v) => v.toFixed(1) + "bp", dfmt: (d) => d.toFixed(1) + "bp" },
-      { k: "CD91", label: "CD 91D", fmt: (v) => v.toFixed(3) + "%", dfmt: (d) => (d * 100).toFixed(1) + "bp" },
-      { k: "SOFR", label: "SOFR O/N", fmt: (v) => v.toFixed(3) + "%", dfmt: (d) => (d * 100).toFixed(1) + "bp" },
-      { k: "USDKRW", label: "USDKRW", fmt: (v) => v.toFixed(2), dfmt: (d) => d.toFixed(2) },
-      { k: "KOSPI", label: "KOSPI", fmt: (v) => v.toLocaleString(undefined, { maximumFractionDigits: 1 }), dfmt: (d, last) => ((d / (last - d)) * 100).toFixed(2) + "%" },
+      ["KOSPI", (v) => v.toLocaleString(undefined, { maximumFractionDigits: 1 }), "pct"],
+      ["USDKRW", (v) => v.toFixed(1), "fx"],
+      ["KTB3Y", (v) => v.toFixed(2) + "%", "bp"],
+      ["KTB10Y", (v) => v.toFixed(2) + "%", "bp"],
+      ["IRS5Y", (v) => v.toFixed(2) + "%", "bp"],
+      ["CCS5Y", (v) => v.toFixed(2) + "%", "bp"],
+      ["UST10Y", (v) => v.toFixed(2) + "%", "bp"],
     ];
-
-    $("#kpiStrip").innerHTML = items
-      .map((it) => {
-        let pts = null;
-        if (it.spread) {
-          pts = computeSpread([{ key: it.spread[0], w: 1 }, { key: it.spread[1], w: -1 }]);
-        } else if (S[it.k]?.data?.length) {
-          pts = S[it.k].data;
-        }
-        if (!pts || !pts.length) {
-          return `<div class="kpi"><div class="kpi-top"><span>${it.label}</span><span class="tag missing">N/A</span></div><div class="kpi-val" style="color:var(--mute)">–</div><div class="kpi-sub">Awaiting source</div></div>`;
-        }
-        const last = pts[pts.length - 1][1];
-        const d1 = pts.length > 1 ? last - pts[pts.length - 2][1] : 0;
-        const d5 = pts.length > 5 ? last - pts[pts.length - 6][1] : 0;
-        const cls1 = d1 > 0 ? "up" : d1 < 0 ? "dn" : "";
-        const cls5 = d5 > 0 ? "up" : d5 < 0 ? "dn" : "";
-        return `<div class="kpi">
-          <div class="kpi-top"><span>${it.label}</span><span>${pts[pts.length - 1][0].slice(5)}</span></div>
-          <div class="kpi-val">${it.fmt(last)}</div>
-          <div class="kpi-sub"><span class="${cls1}">${d1 > 0 ? "+" : ""}${it.dfmt(d1, last)}</span> 1D · <span class="${cls5}">${d5 > 0 ? "+" : ""}${it.dfmt(d5, last)}</span> 1W</div>
-        </div>`;
+    $("#topTape").innerHTML = items
+      .map(([k, fmt, mode]) => {
+        const pts = S[k]?.data;
+        if (!pts?.length) return "";
+        const last = pts.at(-1)[1], prev = pts.length > 1 ? pts.at(-2)[1] : last;
+        const diff = last - prev;
+        const dStr =
+          mode === "bp" ? fmtSign(diff * 100, 1, "bp")
+          : mode === "pct" ? fmtSign((diff / (prev || 1)) * 100, 2, "%")
+          : fmtSign(diff, 1);
+        return `<span class="tape-item"><span class="k">${esc(nm(k))}</span><span class="v">${fmt(last)}</span><span class="d ${chgClass(diff)}">${dStr}</span></span>`;
       })
       .join("");
   }
 
-  // ---------- Render: Notices
-  function renderNotices() {
-    const out = [];
-    if (!S.KTB3Y) out.push({ err: true, html: "<b>KTB benchmark yields did not load in the latest pull.</b> Use Refresh to trigger a new fetch." });
-    if (!S.IRS5Y && !S.CCS5Y) out.push({ html: "<b>KRW IRS &amp; CCS curves</b> are not published by free public APIs. Paste or drop a Bloomberg/broker CSV under <b>Data &amp; Desk CSV</b> to activate bond-swap and asset-swap analytics." });
-    if (S.KTBF3Y?.kind === "proxy") out.push({ html: "KTB 3Y and 10Y futures are <b>yield-implied 5% coupon notional proxies</b> priced off cash KTB yields — suitable for directional correlation, not cash-futures basis." });
-    $("#notices").innerHTML = out.map((n) => `<div class="notice ${n.err ? "err" : ""}">${n.html}</div>`).join("");
-  }
+  function renderBrief() {
+    // 1. Dynamic Editorial Thesis Headline & Lede
+    const k3 = S.KTB3Y?.data, k10 = S.KTB10Y?.data, fx = S.USDKRW?.data, kp = S.KOSPI?.data;
+    const sp310 = computeLinearSpread([["KTB10Y", 1], ["KTB3Y", -1]]);
+    const topIdea = cachedIdeas[0];
 
-  // ---------- Render: Curves & Tiles
-  function nearest(pts, days) {
-    const target = Date.parse(pts[pts.length - 1][0]) - days * 864e5;
-    for (let i = pts.length - 1; i >= 0; i--) {
-      if (Date.parse(pts[i][0]) <= target) return pts[i][1];
-    }
-    return null;
-  }
+    if (k3 && k10 && sp310) {
+      const d3 = (k3.at(-1)[1] - (k3.at(-2)?.[1] ?? k3.at(-1)[1])) * 100;
+      const d10 = (k10.at(-1)[1] - (k10.at(-2)?.[1] ?? k10.at(-1)[1])) * 100;
+      const slope = sp310.at(-1)[1];
+      const dSlope = slope - (sp310.at(-2)?.[1] ?? slope);
+      const regime =
+        d10 < -0.5 && dSlope < 0 ? "bull-flattens"
+        : d10 < -0.5 && dSlope >= 0 ? "bull-steepens"
+        : d10 > 0.5 && dSlope > 0 ? "bear-steepens"
+        : d10 > 0.5 && dSlope <= 0 ? "bear-flattens"
+        : "trades range-bound";
 
-  function renderCurves() {
-    const ktbTenors = ["1Y", "2Y", "3Y", "5Y", "10Y", "20Y", "30Y"];
-    const activeKtb = ktbTenors.filter((t) => S["KTB" + t]);
+      const fxTxt = fx ? `USDKRW at ${fx.at(-1)[1].toFixed(1)}` : "";
+      const kpTxt = kp ? `KOSPI ${kp.at(-1)[1].toLocaleString(undefined, { maximumFractionDigits: 0 })}` : "";
+      const stretchTxt = topIdea
+        ? `<em>${esc(topIdea.sp.n)}</em> is the widest dislocation (${fmtSign(topIdea.st.z, 1, "σ")}).`
+        : `KTB 3s10s holds at <em>${slope.toFixed(1)} bp</em>.`;
 
-    if (curveMode === "ktb") {
-      $("#ktbCurveTitle").textContent = "KTB Yield Curve (%)";
-      $("#ktbCurveMeta").textContent = "Today vs 1W, 1M, 3M ago";
-      const offsets = [
-        [0, "Today", "var(--blue)", false],
-        [7, "1W ago", "var(--amber)", true],
-        [30, "1M ago", "var(--teal)", true],
-        [90, "3M ago", "var(--mute)", true],
-      ];
-      const lines = offsets.map(([d, n, c, dash]) => ({
-        n, c, dash,
-        pts: activeKtb
-          .map((t) => [t, d ? nearest(S["KTB" + t].data, d) : S["KTB" + t].data.at(-1)[1]])
-          .filter((p) => p[1] != null),
-      })).filter((l) => l.pts.length >= 2);
-      lineChart($("#ktbCurveChart"), lines, { cat: true, fmt: (v) => v.toFixed(2), h: 250, empty: "KTB curve unavailable" });
-      $("#ktbCurveLeg").innerHTML = lines.map((l) => `<span style="--c:${l.c}">${esc(l.n)}</span>`).join("");
-    } else if (curveMode === "vs_ust") {
-      $("#ktbCurveTitle").textContent = "KTB vs US Treasury Curve (%)";
-      $("#ktbCurveMeta").textContent = "Latest closes";
-      const common = ktbTenors.filter((t) => S["KTB" + t] && S["UST" + t]);
-      const lines = common.length >= 2 ? [
-        { n: "KTB Today", c: "var(--blue)", pts: common.map((t) => [t, S["KTB" + t].data.at(-1)[1]]) },
-        { n: "UST Today", c: "var(--accent)", pts: common.map((t) => [t, S["UST" + t].data.at(-1)[1]]) },
-        { n: "KTB 1M ago", c: "var(--blue)", dash: true, pts: common.map((t) => [t, nearest(S["KTB" + t].data, 30)]).filter((p) => p[1] != null) },
-        { n: "UST 1M ago", c: "var(--accent)", dash: true, pts: common.map((t) => [t, nearest(S["UST" + t].data, 30)]).filter((p) => p[1] != null) },
-      ] : [];
-      lineChart($("#ktbCurveChart"), lines, { cat: true, fmt: (v) => v.toFixed(2), h: 250, empty: "UST curve not loaded yet" });
-      $("#ktbCurveLeg").innerHTML = lines.map((l) => `<span style="--c:${l.c}">${esc(l.n)}</span>`).join("");
-    } else {
-      $("#ktbCurveTitle").textContent = "KTB − UST Spread Curve (bp)";
-      $("#ktbCurveMeta").textContent = "Today vs 1M ago";
-      const common = ktbTenors.filter((t) => S["KTB" + t] && S["UST" + t]);
-      const lines = common.length >= 2 ? [
-        { n: "KTB − UST Today", c: "var(--teal)", pts: common.map((t) => [t, +((S["KTB" + t].data.at(-1)[1] - S["UST" + t].data.at(-1)[1]) * 100).toFixed(1)]) },
-        { n: "1M ago", c: "var(--amber)", dash: true, pts: common.map((t) => { const a = nearest(S["KTB" + t].data, 30), b = nearest(S["UST" + t].data, 30); return a != null && b != null ? [t, +((a - b) * 100).toFixed(1)] : null; }).filter(Boolean) },
-      ] : [];
-      lineChart($("#ktbCurveChart"), lines, { cat: true, fmt: (v) => v.toFixed(0) + "bp", h: 250, zero: true, empty: "UST curve not loaded yet" });
-      $("#ktbCurveLeg").innerHTML = lines.map((l) => `<span style="--c:${l.c}">${esc(l.n)}</span>`).join("");
+      $("#thesisHeadline").innerHTML = `KTB curve ${regime} with 3s10s at ${slope.toFixed(1)} bp; ${stretchTxt}`;
+      const irs5 = S.IRS5Y?.data?.at(-1)?.[1];
+      const ccs5 = S.CCS5Y?.data?.at(-1)?.[1];
+      const k5 = S.KTB5Y?.data?.at(-1)?.[1];
+      const bs5 = irs5 != null && k5 != null ? `5Y bond-swap (IRS−KTB) sits at ${((irs5 - k5) * 100).toFixed(1)} bp` : "";
+      const asw5 = ccs5 != null && k5 != null ? `5Y asset-swap (KTB−CCS) at ${((k5 - ccs5) * 100).toFixed(1)} bp` : "";
+      $("#thesisLede").textContent = [
+        `${kpTxt}${kpTxt && fxTxt ? ", " : ""}${fxTxt}.`,
+        `KTB 3Y closed ${k3.at(-1)[1].toFixed(3)}% (${fmtSign(d3, 1, "bp")}) and 10Y at ${k10.at(-1)[1].toFixed(3)}% (${fmtSign(d10, 1, "bp")}).`,
+        [bs5, asw5].filter(Boolean).join(" and ") + (bs5 || asw5 ? "." : ""),
+      ].filter(Boolean).join(" ");
     }
 
-    // IRS & CCS curves
-    const swapTenors = ["1Y", "2Y", "3Y", "5Y", "10Y"];
-    const mkCurve = (pref, d) =>
-      swapTenors
-        .filter((t) => S[pref + t])
-        .map((t) => [t, d ? nearest(S[pref + t].data, d) : S[pref + t].data.at(-1)[1]])
-        .filter((p) => p[1] != null);
+    // 2. Macro Pulse Strip (KOSPI, USDKRW, KTB 3Y/10Y, CD 91D, IRS 5Y, CCS 5Y, UST 10Y)
+    const pulseKeys = [
+      ["KOSPI", "KOSPI", (v) => v.toLocaleString(undefined, { maximumFractionDigits: 1 }), "pct"],
+      ["USDKRW", "USDKRW", (v) => v.toFixed(2), "fx"],
+      ["KTB3Y", "KTB 3Y", (v) => v.toFixed(3) + "%", "bp"],
+      ["KTB10Y", "KTB 10Y", (v) => v.toFixed(3) + "%", "bp"],
+      ["IRS5Y", "IRS 5Y", (v) => v.toFixed(3) + "%", "bp"],
+      ["CCS5Y", "CCS 5Y", (v) => v.toFixed(3) + "%", "bp"],
+      ["CD91", "CD 91D", (v) => v.toFixed(3) + "%", "bp"],
+      ["UST10Y", "UST 10Y", (v) => v.toFixed(3) + "%", "bp"],
+    ];
 
-    const swapLines = [];
-    const ir0 = mkCurve("IRS", 0), ir30 = mkCurve("IRS", 30);
-    const cc0 = mkCurve("CCS", 0), cc30 = mkCurve("CCS", 30);
-    if (ir0.length >= 2) swapLines.push({ n: "IRS Today", c: "var(--blue)", pts: ir0 });
-    if (ir30.length >= 2) swapLines.push({ n: "IRS 1M ago", c: "var(--blue)", dash: true, pts: ir30 });
-    if (cc0.length >= 2) swapLines.push({ n: "CCS Today", c: "var(--amber)", pts: cc0 });
-    if (cc30.length >= 2) swapLines.push({ n: "CCS 1M ago", c: "var(--amber)", dash: true, pts: cc30 });
-
-    if (swapLines.length) {
-      const tens = [...new Set(swapLines.flatMap((l) => l.pts.map((p) => p[0])))];
-      const aligned = swapLines.map((l) => ({
-        ...l,
-        pts: tens.map((t) => l.pts.find((p) => p[0] === t)).filter(Boolean),
-      }));
-      lineChart($("#swapCurveChart"), aligned, { cat: true, fmt: (v) => v.toFixed(2), h: 250 });
-      $("#swapCurveLeg").innerHTML = aligned.map((l) => `<span style="--c:${l.c}">${esc(l.n)}</span>`).join("");
-    } else {
-      lineChart($("#swapCurveChart"), [], {
-        empty: "Paste or drop IRS/CCS CSV under Data & Desk CSV to activate swap curves",
-        h: 250,
-      });
-      $("#swapCurveLeg").innerHTML = "";
-    }
-  }
-
-  function renderTiles() {
-    $("#tiles").innerHTML = LEVELS.map(([k, u]) => {
-      const s = S[k];
-      if (!s) {
-        if (/^(IRS|CCS)/.test(k)) return ""; // keep grid clean until desk CSV loaded
-        return `<div class="tile"><div class="tile-k"><span>${esc(nm(k))}</span><span class="tag missing">missing</span></div><div class="tile-v" style="color:var(--mute)">–</div><div class="tile-d">Not in feed</div></div>`;
-      }
-      const p = s.data;
-      const last = p[p.length - 1][1];
-      const ch = (n) => (p.length > n ? last - p[p.length - 1 - n][1] : 0);
-      const c1 = ch(1), c5 = ch(5);
-      const fmtVal = u === "%" ? last.toFixed(3) : u === "ix" ? last.toLocaleString(undefined, { maximumFractionDigits: 0 }) : last.toFixed(2);
-      const fmtD = (v) =>
-        u === "%"
-          ? (v * 100).toFixed(1) + "bp"
-          : u === "fx" || u === "px"
-          ? v.toFixed(2)
-          : ((v / (last - v || 1)) * 100).toFixed(2) + "%";
-      const badge = s.kind !== "live" ? `<span class="tag ${esc(s.kind)}">${esc(s.kind)}</span>` : "";
-      return `<div class="tile">
-        <div class="tile-k"><span>${esc(nm(k))}</span>${badge}</div>
-        <div class="tile-v">${fmtVal}</div>
-        <div class="tile-d"><span class="${c1 > 0 ? "up" : c1 < 0 ? "dn" : ""}">${c1 > 0 ? "+" : ""}${fmtD(c1)}</span> 1D · <span class="${c5 > 0 ? "up" : c5 < 0 ? "dn" : ""}">${c5 > 0 ? "+" : ""}${fmtD(c5)}</span> 1W</div>
-        ${spark(p.slice(-63))}
-      </div>`;
-    }).join("");
-  }
-
-  // ---------- Render: RV Signals
-  function renderSignals() {
-    rvRows = SPREADS.map((sp) => {
-      const pts = spreadPts(sp);
-      if (!pts || pts.length < 25) return { sp, pts: null };
-      return { sp, pts, st: calcStats(pts) };
-    });
-
-    const ok = rvRows.filter((r) => r.st);
-    const miss = rvRows.filter((r) => !r.st);
-
-    ok.sort((a, b) => {
-      const av = sortCol === "z" ? Math.abs(a.st.z) : (a.st[sortCol] ?? -1e9);
-      const bv = sortCol === "z" ? Math.abs(b.st.z) : (b.st[sortCol] ?? -1e9);
-      return (av - bv) * sortDir;
-    });
-
-    if (!selectedSpread || !ok.find((r) => r.sp.id === selectedSpread)) {
-      selectedSpread = ok[0]?.sp.id || null;
-    }
-
-    const fmtS = (v, d = 1) => (v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(d));
-    const zbar = (z) => {
-      const c = Math.max(-3, Math.min(3, z));
-      const w = (Math.abs(c) / 3) * 50;
-      const col = Math.abs(z) >= 2 ? "var(--accent)" : Math.abs(z) >= 1 ? "var(--amber)" : "var(--mute)";
-      return `<span class="zbar"><b></b><i style="${c >= 0 ? "left:50%" : "right:50%"};width:${w}%;background:${col}"></i></span>`;
-    };
-    const sigHtml = (st) => {
-      const l = sigLevel(st.z);
-      return `<span class="sig s${l}">${l === 2 ? "▲ Strong" : l === 1 ? "● Watch" : "Neutral"}${l ? (st.z > 0 ? " · wide" : " · tight") : ""}</span>`;
-    };
-
-    $("#sigTable tbody").innerHTML =
-      ok
-        .map(
-          ({ sp, st }) => `<tr class="click ${sp.id === selectedSpread ? "sel" : ""}" data-id="${sp.id}">
-            <td><b>${esc(sp.n)}</b> <span class="tag" style="margin-left:4px">${esc(sp.g)}</span></td>
-            <td class="mono">${st.last.toFixed(1)}</td>
-            <td class="mono ${st.d1 > 0 ? "up" : st.d1 < 0 ? "dn" : ""}">${fmtS(st.d1)}</td>
-            <td class="mono ${st.d5 > 0 ? "up" : st.d5 < 0 ? "dn" : ""}">${fmtS(st.d5)}</td>
-            <td class="mono">${st.m.toFixed(1)}</td>
-            <td class="mono">${st.sd.toFixed(1)}</td>
-            <td class="mono"><b>${fmtS(st.z, 2)}</b></td>
-            <td>${zbar(st.z)}</td>
-            <td class="mono">${st.pct.toFixed(0)}%</td>
-            <td class="mono">${st.rev == null ? "–" : Math.round(st.rev * 100) + "% (" + st.tot + ")"}</td>
-            <td>${sigHtml(st)}</td>
-          </tr>`
-        )
-        .join("") +
-      miss
-        .map(
-          ({ sp }) => `<tr style="opacity:0.5">
-            <td>${esc(sp.n)}</td>
-            <td colspan="10" style="text-align:left;color:var(--mute)">Requires ${esc((sp.f || sp.fly).filter((k) => !S[k]).map(nm).join(", "))}</td>
-          </tr>`
-        )
-        .join("");
-
-    // Z-score snapshot
-    const byAbsZ = [...ok].sort((a, b) => Math.abs(b.st.z) - Math.abs(a.st.z));
-    $("#zSnap").innerHTML = byAbsZ.length
-      ? byAbsZ
-          .slice(0, 12)
-          .map(({ sp, st }) => {
-            const c = Math.max(-3, Math.min(3, st.z));
-            const w = (Math.abs(c) / 3) * 50;
-            const col = Math.abs(st.z) >= 2 ? "var(--accent)" : Math.abs(st.z) >= 1 ? "var(--amber)" : "var(--mute)";
-            return `<div class="zrow ${sp.id === selectedSpread ? "sel" : ""}" data-id="${sp.id}">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(sp.n)}</span>
-              <span class="ztrack">
-                <span style="position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--mute)"></span>
-                <span style="position:absolute;left:16.7%;top:0;bottom:0;width:1px;background:var(--accent);opacity:0.45"></span>
-                <span style="position:absolute;left:83.3%;top:0;bottom:0;width:1px;background:var(--accent);opacity:0.45"></span>
-                <span style="position:absolute;top:2px;bottom:2px;${c >= 0 ? "left:50%" : "right:50%"};width:${w}%;border-radius:2px;background:${col}"></span>
-              </span>
-              <b class="mono" style="text-align:right">${fmtS(st.z, 1)}</b>
-            </div>`;
-          })
-          .join("") + '<p class="sec-sub" style="margin-top:8px">Red markers = ±2 SD · bars clipped at ±3 SD</p>'
-      : '<p class="sec-sub">No spreads computed yet.</p>';
-
-    const strong = byAbsZ.filter((r) => sigLevel(r.st.z) === 2);
-    $("#rvHeadline").textContent = !byAbsZ.length
-      ? "Relative Value Signals"
-      : strong.length
-      ? `${strong.length} Spread${strong.length > 1 ? "s" : ""} Beyond ±2 SD (${strong.slice(0, 2).map((r) => r.sp.n).join(", ")})`
-      : `No Spread Beyond ±2 SD · Most Stretched: ${byAbsZ[0].sp.n} (${byAbsZ[0].st.z.toFixed(1)} SD)`;
-
-    renderHeroSpread();
-  }
-
-  function renderHeroSpread() {
-    const r = rvRows.find((x) => x.sp.id === selectedSpread);
-    if (!r || !r.st) {
-      lineChart($("#spreadChart"), [], { empty: "Select a spread from the table", h: 270 });
-      $("#ideaBox").innerHTML = "";
-      return;
-    }
-    const { sp, st } = r;
-    $("#spreadTitle").textContent = sp.n;
-    $("#spreadMeta").textContent = `${windowLabel()} · Last ${st.last.toFixed(1)} bp · Mean ${st.m.toFixed(1)} · SD ${st.sd.toFixed(1)} · Z ${st.z.toFixed(2)}`;
-    lineChart($("#spreadChart"), [{ pts: chartWindow(r.pts), c: "var(--blue)", n: sp.n }], {
-      bands: { m: st.m, sd: st.sd },
-      fmt: (v) => v.toFixed(1),
-      h: 270,
-      zero: true,
-    });
-    const id = buildIdea(sp, st);
-    $("#ideaBox").innerHTML = id
-      ? `<div class="idea ${id.lvl === 1 ? "watch" : ""}">
-          <p><b>${id.lvl === 2 ? "Strong Signal" : "Watch"}:</b> ${esc(id.text)}</p>
-          <p><b>Desk Idea:</b> ${esc(id.trade)}</p>
-          <p style="color:var(--mute)">Target mean: <b>${id.tgt.toFixed(1)} bp</b> · Stop (3 SD): <b>${id.stop.toFixed(1)} bp</b></p>
-        </div>`
-      : `<p class="sec-sub" style="margin-top:10px">Within ±1 SD of its ${windowLabel()} mean — no active mean-reversion signal.</p>`;
-  }
-
-  // ---------- Render: Spread Lab & Backtester
-  function populateBuilderSelects() {
-    const rateKeys = Object.keys(S).filter((k) => S[k]?.unit === "%").sort();
-    const opts = rateKeys.map((k) => `<option value="${k}">${esc(nm(k))}</option>`).join("");
-    const optEmpty = `<option value="">(none)</option>` + opts;
-
-    const l1 = $("#leg1"), l2 = $("#leg2"), l3 = $("#leg3");
-    const v1 = l1.value, v2 = l2.value, v3 = l3.value;
-    l1.innerHTML = opts;
-    l2.innerHTML = opts;
-    l3.innerHTML = optEmpty;
-
-    l1.value = rateKeys.includes(v1) ? v1 : (rateKeys.includes("KTB10Y") ? "KTB10Y" : rateKeys[0] || "");
-    l2.value = rateKeys.includes(v2) ? v2 : (rateKeys.includes("KTB3Y") ? "KTB3Y" : rateKeys[1] || "");
-    l3.value = rateKeys.includes(v3) ? v3 : "";
-
-    renderSavedSelect();
-  }
-
-  function renderSavedSelect() {
-    let saved = [];
-    try { saved = JSON.parse(localStorage.getItem(LS_SAVED) || "[]"); } catch {}
-    $("#savedSpreads").innerHTML =
-      `<option value="">Saved spreads (${saved.length})…</option>` +
-      saved.map((s, i) => `<option value="${i}">${esc(s.label)}</option>`).join("");
-  }
-
-  function renderPairMatrix() {
-    const pref = $("#matCurve").value;
-    const metric = $("#matMetric").value;
-    const tenors = ["1Y", "2Y", "3Y", "5Y", "10Y", "20Y", "30Y"].filter((t) => S[pref + t]);
-    if (tenors.length < 2) {
-      $("#pairMatrix").innerHTML = `<tr><td style="text-align:left;color:var(--mute)">No ${esc(pref)} curve loaded yet.</td></tr>`;
-      return;
-    }
-
-    let html = `<thead><tr><th>${esc(pref)} (Row − Col)</th>${tenors.map((t) => `<th style="text-align:center">${t}</th>`).join("")}</tr></thead><tbody>`;
-    for (const r of tenors) {
-      html += `<tr><td><b>${r}</b></td>`;
-      for (const c of tenors) {
-        if (r === c) {
-          html += `<td style="color:var(--mute)">—</td>`;
-          continue;
-        }
-        const pts = computeSpread([{ key: pref + r, w: 1 }, { key: pref + c, w: -1 }]);
-        if (!pts || pts.length < 20) {
-          html += `<td>–</td>`;
-          continue;
-        }
-        const st = calcStats(pts);
-        let txt = "", bg = "transparent", fg = "";
-        if (metric === "z") {
-          txt = (st.z > 0 ? "+" : "") + st.z.toFixed(1);
-          const a = Math.min(1, Math.abs(st.z) / 2.5);
-          bg = st.z > 0 ? `rgba(224, 58, 47, ${a * 0.65})` : `rgba(59, 142, 234, ${a * 0.65})`;
-          if (Math.abs(st.z) >= 1.5) fg = "color:#fff;font-weight:700";
-        } else if (metric === "lvl") {
-          txt = st.last.toFixed(0);
-        } else if (metric === "pct") {
-          txt = st.pct.toFixed(0) + "%";
-          const a = Math.abs(st.pct - 50) / 50;
-          bg = st.pct > 50 ? `rgba(224, 58, 47, ${a * 0.5})` : `rgba(59, 142, 234, ${a * 0.5})`;
-        } else {
-          txt = st.d5 == null ? "–" : (st.d5 > 0 ? "+" : "") + st.d5.toFixed(1);
-          if (st.d5 != null) {
-            const a = Math.min(1, Math.abs(st.d5) / 15);
-            bg = st.d5 > 0 ? `rgba(224, 58, 47, ${a * 0.5})` : `rgba(59, 142, 234, ${a * 0.5})`;
-          }
-        }
-        html += `<td class="cell" data-r="${pref + r}" data-c="${pref + c}" style="background:${bg};${fg}" title="${pref + r} − ${pref + c}: ${st.last.toFixed(1)} bp (Z ${st.z.toFixed(2)})">${txt}</td>`;
-      }
-      html += "</tr>";
-    }
-    $("#pairMatrix").innerHTML = html + "</tbody>";
-  }
-
-  function activeBuilderSeries() {
-    const legs = [
-      { key: $("#leg1").value, w: parseFloat($("#wt1").value) || 0 },
-      { key: $("#leg2").value, w: parseFloat($("#wt2").value) || 0 },
-      { key: $("#leg3").value, w: parseFloat($("#wt3").value) || 0 },
-    ].filter((l) => l.key && l.w !== 0);
-    const label = legs
-      .map((l, i) => `${i > 0 && l.w > 0 ? "+" : ""}${l.w === 1 ? "" : l.w === -1 ? "−" : l.w + "×"}${nm(l.key)}`)
-      .join(" ");
-    return { legs, label, pts: computeSpread(legs) };
-  }
-
-  function renderLabAndBacktest() {
-    const { label, pts } = activeBuilderSeries();
-    if (!pts || pts.length < 25) {
-      lineChart($("#labChart"), [], { empty: "Select valid legs to plot spread", h: 220 });
-      $("#labMeta").textContent = "";
-      $("#btStats").innerHTML = "";
-      lineChart($("#btChart"), [], { empty: "Not enough data for backtest", h: 210 });
-      return;
-    }
-
-    const st = calcStats(pts);
-    lineChart($("#labChart"), [{ pts: chartWindow(pts), c: "var(--blue)", n: label }], {
-      bands: { m: st.m, sd: st.sd },
-      fmt: (v) => v.toFixed(1),
-      h: 220,
-      zero: true,
-    });
-    $("#labMeta").textContent = `${label} · Last ${st.last.toFixed(1)} bp · ${windowLabel()} Mean ${st.m.toFixed(1)} · SD ${st.sd.toFixed(1)} · Z ${st.z.toFixed(2)} · Pctile ${st.pct.toFixed(0)}%`;
-
-    runBacktest(label, pts);
-  }
-
-  function runBacktest(label, pts) {
-    const win = Math.max(20, parseInt($("#btWin").value, 10) || 60);
-    const entryZ = Math.max(0.5, parseFloat($("#btEntry").value) || 2.0);
-    const exitZ = Math.max(0, parseFloat($("#btExit").value) || 0.5);
-    const stopZ = Math.max(entryZ + 0.25, parseFloat($("#btStop").value) || 3.5);
-    const maxHold = Math.max(5, parseInt($("#btMaxHold").value, 10) || 30);
-    const cost = Math.max(0, parseFloat($("#btCost").value) || 1.0);
-
-    $("#btTitle").textContent = `Rolling Z-Score Mean-Reversion Backtest — ${label}`;
-
-    if (pts.length <= win + 10) {
-      $("#btStats").innerHTML = "";
-      lineChart($("#btChart"), [], { empty: "Not enough history for rolling window", h: 210 });
-      return;
-    }
-
-    let pos = 0; // +1 long spread, -1 short spread
-    let entryPx = 0;
-    let hold = 0;
-    let cumPnl = 0;
-    let peak = 0;
-    let maxDd = 0;
-    const trades = [];
-    const eq = [];
-    const dailyPnl = [];
-
-    for (let i = win; i < pts.length; i++) {
-      const slice = pts.slice(i - win, i);
-      const mean = slice.reduce((a, b) => a + b[1], 0) / win;
-      const sd = Math.sqrt(slice.reduce((a, b) => a + (b[1] - mean) ** 2, 0) / (win - 1)) || 1e-6;
-      const [d, px] = pts[i];
-      const z = (px - mean) / sd;
-      const prevPx = pts[i - 1][1];
-
-      let dayMove = 0;
-      if (pos !== 0) {
-        dayMove = pos * (px - prevPx);
-        cumPnl += dayMove;
-        hold++;
-        const hitTarget = (pos === -1 && z <= exitZ) || (pos === 1 && z >= -exitZ);
-        const hitStop = (pos === -1 && z >= stopZ) || (pos === 1 && z <= -stopZ);
-        if (hitTarget || hitStop || hold >= maxHold || i === pts.length - 1) {
-          cumPnl -= cost;
-          dayMove -= cost;
-          const tPnl = pos * (px - entryPx) - cost;
-          trades.push({ pnl: tPnl, hold, reason: hitTarget ? "target" : hitStop ? "stop" : "time" });
-          pos = 0;
-          hold = 0;
-        }
-      } else {
-        if (z >= entryZ) { pos = -1; entryPx = px; hold = 0; }
-        else if (z <= -entryZ) { pos = 1; entryPx = px; hold = 0; }
-      }
-
-      dailyPnl.push(dayMove);
-      if (cumPnl > peak) peak = cumPnl;
-      const dd = peak - cumPnl;
-      if (dd > maxDd) maxDd = dd;
-      eq.push([d, +cumPnl.toFixed(2)]);
-    }
-
-    const wins = trades.filter((t) => t.pnl > 0).length;
-    const winRate = trades.length ? (wins / trades.length) * 100 : 0;
-    const avgTrade = trades.length ? trades.reduce((a, t) => a + t.pnl, 0) / trades.length : 0;
-    const avgHold = trades.length ? trades.reduce((a, t) => a + t.hold, 0) / trades.length : 0;
-    const dMean = dailyPnl.reduce((a, b) => a + b, 0) / dailyPnl.length;
-    const dSd = Math.sqrt(dailyPnl.reduce((a, b) => a + (b - dMean) ** 2, 0) / Math.max(1, dailyPnl.length - 1));
-    const sharpe = dSd ? (dMean / dSd) * Math.sqrt(252) : 0;
-
-    $("#btStats").innerHTML = [
-      ["Total P&L", `${cumPnl >= 0 ? "+" : ""}${cumPnl.toFixed(1)} bp`, cumPnl >= 0 ? "up" : "dn"],
-      ["Trades", `${trades.length}`, ""],
-      ["Win Rate", `${winRate.toFixed(0)}%`, winRate >= 55 ? "up" : ""],
-      ["Avg Trade", `${avgTrade >= 0 ? "+" : ""}${avgTrade.toFixed(1)} bp`, avgTrade >= 0 ? "up" : "dn"],
-      ["Avg Hold", `${avgHold.toFixed(1)} d`, ""],
-      ["Max DD", `−${maxDd.toFixed(1)} bp`, "dn"],
-      ["Ann. Sharpe", `${sharpe.toFixed(2)}`, sharpe >= 0.7 ? "up" : ""],
-    ]
-      .map(([l, v, c]) => `<div class="bt-stat"><div class="l">${l}</div><div class="v ${c}">${v}</div></div>`)
+    $("#macroPulse").innerHTML = pulseKeys
+      .map(([k, lbl, fmt, mode]) => {
+        const pts = S[k]?.data;
+        if (!pts?.length) return `<div class="kpi-cell"><div class="k">${lbl}</div><div class="v neutral">–</div><div class="d">No feed</div></div>`;
+        const last = pts.at(-1)[1];
+        const d1 = pts.length > 1 ? last - pts.at(-2)[1] : 0;
+        const d5 = pts.length > 5 ? last - pts.at(-6)[1] : 0;
+        const df = (x, base) =>
+          mode === "bp" ? fmtSign(x * 100, 1, "bp")
+          : mode === "pct" ? fmtSign((x / (base || 1)) * 100, 2, "%")
+          : fmtSign(x, 2);
+        return `<div class="kpi-cell">
+          <div class="k">${lbl}</div>
+          <div class="v">${fmt(last)}</div>
+          <div class="d"><span class="${chgClass(d1)}">${df(d1, last - d1)}</span> 1D · <span class="${chgClass(d5)}">${df(d5, last - d5)}</span> 1W</div>
+        </div>`;
+      })
       .join("");
 
-    lineChart($("#btChart"), [{ pts: eq, c: cumPnl >= 0 ? "var(--teal)" : "var(--accent)", n: "Cumulative P&L (bp)" }], {
-      fmt: (v) => v.toFixed(0) + "bp",
-      h: 210,
+    renderBriefWire();
+    renderBriefCurves();
+    renderBriefIdeas();
+  }
+
+  function ago(iso) {
+    if (!iso) return "";
+    const mins = Math.max(1, Math.round((Date.now() - Date.parse(iso)) / 6e4));
+    if (mins < 60) return `${mins}m`;
+    if (mins < 1440) return `${Math.round(mins / 60)}h`;
+    return `${Math.round(mins / 1440)}d`;
+  }
+
+  function renderBriefWire() {
+    const all = D?.news || [];
+    const tags = ["All", ...new Set(all.map((n) => n.tag))];
+    $("#briefNewsFilter").innerHTML = tags
+      .map((t) => `<button class="pill ${t === newsCat ? "active" : ""}" type="button" data-ncat="${esc(t)}">${esc(t)}</button>`)
+      .join("");
+
+    const filt = all.filter((n) => newsCat === "All" || n.tag === newsCat);
+    const lim = wireExpanded ? 16 : 6;
+    const shown = filt.slice(0, lim);
+
+    $("#briefWire").innerHTML = shown.length
+      ? shown
+          .map(
+            (n) => `<li class="wire-item">
+              <a class="wire-link" href="${esc(n.url)}" target="_blank" rel="noopener">
+                <div class="wire-title">${esc(n.title)}</div>
+                <div class="wire-meta"><span class="wire-tag">${esc(n.tag)}</span><span>${esc(n.source || "Wire")}</span><span>·</span><span>${ago(n.time)}</span></div>
+              </a>
+            </li>`
+          )
+          .join("")
+      : '<li class="wire-item neutral">No headlines available.</li>';
+
+    const btn = $("#wireMoreBtn");
+    btn.hidden = filt.length <= 6;
+    btn.textContent = wireExpanded ? "Show fewer stories" : `More stories (${filt.length} total)`;
+  }
+
+  function renderBriefCurves() {
+    const tenors = ["1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y"];
+    const activeTenors = tenors.filter((t) => S["KTB" + t] || S["IRS" + t] || S["CCS" + t]);
+    const curvePts = (pref, days = 0) =>
+      activeTenors
+        .filter((t) => S[pref + t])
+        .map((t) => [t, days ? nearestVal(S[pref + t].data, days) : S[pref + t].data.at(-1)[1]])
+        .filter((p) => p[1] != null);
+
+    let lines = [];
+    if (briefCurveView === "curves") {
+      lines = [
+        { n: "KTB", c: "var(--blue)", pts: curvePts("KTB") },
+        { n: "KRW IRS", c: "var(--red)", pts: curvePts("IRS") },
+        { n: "KRW CCS", c: "var(--teal)", pts: curvePts("CCS") },
+      ].filter((l) => l.pts.length >= 2);
+    } else if (briefCurveView === "ust") {
+      lines = [
+        { n: "KTB", c: "var(--blue)", pts: curvePts("KTB") },
+        { n: "KRW IRS", c: "var(--red)", pts: curvePts("IRS") },
+        { n: "KRW CCS", c: "var(--teal)", pts: curvePts("CCS") },
+        { n: "US Treasury", c: "var(--mute)", dash: true, pts: curvePts("UST") },
+      ].filter((l) => l.pts.length >= 2);
+    } else {
+      lines = [
+        { n: "KTB Today", c: "var(--blue)", pts: curvePts("KTB", 0) },
+        { n: "KTB 1W ago", c: "var(--red)", dash: true, pts: curvePts("KTB", 7) },
+        { n: "KTB 1M ago", c: "var(--mute)", dash: true, pts: curvePts("KTB", 30) },
+      ].filter((l) => l.pts.length >= 2);
+    }
+
+    drawLineChart($("#briefCurveChart"), lines, {
+      cat: true, cats: activeTenors, fmt: (v) => v.toFixed(2) + "%", h: 215,
+    });
+    $("#briefCurveLeg").innerHTML = lines
+      .map((l) => `<span class="${l.dash ? "dashed" : ""}" style="--c:${l.c}">${esc(l.n)}</span>`)
+      .join("");
+
+    // Unified Benchmark Curve Table
+    const cellRate = (k) => {
+      const pts = S[k]?.data;
+      if (!pts?.length) return `<td class="mono neutral">–</td>`;
+      const last = pts.at(-1)[1], d1 = pts.length > 1 ? (last - pts.at(-2)[1]) * 100 : null;
+      return `<td class="mono">${last.toFixed(3)}<span class="sub-num ${chgClass(d1)}">${d1 == null ? "" : fmtSign(d1, 1)}</span></td>`;
+    };
+    const cellSp = (a, b) => {
+      const pa = S[a]?.data, pb = S[b]?.data;
+      if (!pa?.length || !pb?.length) return `<td class="mono neutral">–</td>`;
+      const sp = (pa.at(-1)[1] - pb.at(-1)[1]) * 100;
+      return `<td class="mono">${fmtSign(sp, 1)}</td>`;
+    };
+
+    $("#briefCurveTable tbody").innerHTML = activeTenors
+      .map(
+        (t) => `<tr class="row-click" data-ten="${t}">
+          <td class="mono"><b>${t}</b></td>
+          ${cellRate("KTB" + t)}
+          ${cellRate("IRS" + t)}
+          ${cellRate("CCS" + t)}
+          ${cellSp("IRS" + t, "KTB" + t)}
+          ${cellSp("KTB" + t, "CCS" + t)}
+          ${cellSp("KTB" + t, "UST" + t)}
+        </tr>`
+      )
+      .join("");
+  }
+
+  function renderBriefIdeas() {
+    const top3 = cachedIdeas.slice(0, 3);
+    $("#briefIdeas").innerHTML = top3.length
+      ? top3.map((it) => renderTicketHTML(it)).join("")
+      : '<p class="sec-note">No active signals generated yet.</p>';
+  }
+
+  // ---------- View 2: Full Curves
+  function renderFullCurves() {
+    const tenors = ["1Y", "2Y", "3Y", "4Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"];
+    const active = tenors.filter((t) => S["KTB" + t] || S["IRS" + t] || S["CCS" + t] || S["UST" + t]);
+    const getC = (pref, days = 0) =>
+      active
+        .filter((t) => S[pref + t])
+        .map((t) => [t, days ? nearestVal(S[pref + t].data, days) : S[pref + t].data.at(-1)[1]])
+        .filter((p) => p[1] != null);
+
+    let lines = [], title = "", meta = "", fmt = (v) => v.toFixed(2) + "%", zero = false;
+    if (fullCurveView === "all") {
+      title = "KRW Sovereign & Swap Term Structure (%)";
+      meta = "Live closes: KTB (Naver/Refinitiv), IRS & CCS (SMBS / BlueGamma)";
+      lines = [
+        { n: "KTB", c: "var(--blue)", pts: getC("KTB") },
+        { n: "KRW IRS", c: "var(--red)", pts: getC("IRS") },
+        { n: "KRW CCS", c: "var(--teal)", pts: getC("CCS") },
+        { n: "UST", c: "var(--mute)", dash: true, pts: getC("UST") },
+      ].filter((l) => l.pts.length >= 2);
+    } else if (fullCurveView === "ktb" || fullCurveView === "irs" || fullCurveView === "ccs") {
+      const P = fullCurveView.toUpperCase();
+      title = `${P} Historical Curve Shifts (%)`;
+      meta = "Today vs 1W, 1M, and 3M ago";
+      lines = [
+        { n: `${P} Today`, c: "var(--blue)", pts: getC(P, 0) },
+        { n: "1W ago", c: "var(--red)", dash: true, pts: getC(P, 7) },
+        { n: "1M ago", c: "var(--teal)", dash: true, pts: getC(P, 30) },
+        { n: "3M ago", c: "var(--mute)", dash: true, pts: getC(P, 90) },
+      ].filter((l) => l.pts.length >= 2);
+    } else {
+      title = "KTB − US Treasury Spread Curve (bp)";
+      meta = "Today vs 1M and 3M ago";
+      fmt = (v) => v.toFixed(0) + "bp";
+      zero = true;
+      const common = active.filter((t) => S["KTB" + t] && S["UST" + t]);
+      const mkDiff = (d) =>
+        common
+          .map((t) => {
+            const a = d ? nearestVal(S["KTB" + t].data, d) : S["KTB" + t].data.at(-1)[1];
+            const b = d ? nearestVal(S["UST" + t].data, d) : S["UST" + t].data.at(-1)[1];
+            return a != null && b != null ? [t, +((a - b) * 100).toFixed(1)] : null;
+          })
+          .filter(Boolean);
+      lines = [
+        { n: "KTB − UST Today", c: "var(--blue)", pts: mkDiff(0) },
+        { n: "1M ago", c: "var(--red)", dash: true, pts: mkDiff(30) },
+        { n: "3M ago", c: "var(--mute)", dash: true, pts: mkDiff(90) },
+      ].filter((l) => l.pts.length >= 2);
+    }
+
+    $("#fullCurveTitle").textContent = title;
+    $("#fullCurveMeta").textContent = meta;
+    drawLineChart($("#fullCurveChart"), lines, { cat: true, cats: active, fmt, h: 270, zero });
+    $("#fullCurveLeg").innerHTML = lines
+      .map((l) => `<span class="${l.dash ? "dashed" : ""}" style="--c:${l.c}">${esc(l.n)}</span>`)
+      .join("");
+
+    // Ladders
+    const renderLadder = (elId, groups) => {
+      let html = "";
+      groups.forEach((keys, gi) => {
+        const present = keys.filter((k) => S[k]?.data?.length);
+        present.forEach((k, idx) => {
+          const pts = S[k].data, last = pts.at(-1)[1];
+          const d1 = pts.length > 1 ? (last - pts.at(-2)[1]) * 100 : null;
+          const w1 = nearestVal(pts, 7); const d5 = w1 != null ? (last - w1) * 100 : null;
+          const m1 = nearestVal(pts, 30); const d20 = m1 != null ? (last - m1) * 100 : null;
+          html += `<tr class="${gi > 0 && idx === 0 ? "group-sep" : ""}">
+            <td><b>${esc(nm(k))}</b></td>
+            <td class="mono">${last.toFixed(3)}%</td>
+            <td class="mono ${chgClass(d1)}">${fmtSign(d1, 1)}</td>
+            <td class="mono ${chgClass(d5)}">${fmtSign(d5, 1)}</td>
+            <td class="mono ${chgClass(d20)}">${fmtSign(d20, 1)}</td>
+            <td class="mono neutral">${esc(pts.at(-1)[0])}</td>
+          </tr>`;
+        });
+      });
+      $(elId).innerHTML = html;
+    };
+
+    renderLadder("#krwLadder tbody", [
+      ["KTB1Y", "KTB2Y", "KTB3Y", "KTB5Y", "KTB10Y", "KTB20Y", "KTB30Y"],
+      ["IRS1Y", "IRS2Y", "IRS3Y", "IRS4Y", "IRS5Y", "IRS7Y", "IRS10Y", "IRS15Y"],
+      ["CCS1Y", "CCS2Y", "CCS3Y", "CCS5Y", "CCS10Y"],
+    ]);
+
+    renderLadder("#mmUsdLadder tbody", [
+      ["CD91", "CP91", "MSB1Y", "MSB2Y", "CORP3Y"],
+      ["SOFR", "SOFR30", "SOFR90"],
+      ["UST3M", "UST1Y", "UST2Y", "UST3Y", "UST5Y", "UST10Y", "UST20Y", "UST30Y"],
+    ]);
+  }
+
+  // ---------- View 3: Spreads & RV (Two-Click Tenor Picker + Inter-Asset)
+  function availableTenors(prefix) {
+    return TENOR_ORDER.filter((t) => S[prefix + t]?.data?.length >= 15);
+  }
+
+  function renderRvPicker() {
+    const bar = $("#rvPickerBar");
+    if (rvMode === "tenor" || rvMode === "fly") {
+      const curves = ["KTB", "IRS", "CCS", "UST"].filter((c) => availableTenors(c).length >= (rvMode === "fly" ? 3 : 2));
+      if (!curves.includes(rvCurve)) rvCurve = curves[0] || "KTB";
+      const tens = availableTenors(rvCurve);
+
+      if (rvMode === "tenor") {
+        if (!tens.includes(rvLegA)) rvLegA = tens[0];
+        if (!tens.includes(rvLegB) || rvLegB === rvLegA) rvLegB = tens[tens.length - 1];
+      } else {
+        rvFlyLegs = rvFlyLegs.filter((t) => tens.includes(t));
+        if (rvFlyLegs.length < 3 && tens.length >= 3) {
+          rvFlyLegs = [tens[0], tens[Math.floor(tens.length / 2)], tens[tens.length - 1]];
+        }
+      }
+
+      bar.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="eyebrow mute">Curve</span>
+          <div class="pill-strip" id="rvCurveStrip">
+            ${curves.map((c) => `<button class="pill outline ${c === rvCurve ? "active" : ""}" type="button" data-rvc="${c}">${c}</button>`).join("")}
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="eyebrow mute">${rvMode === "tenor" ? "Click Any 2 Tenors (B − A)" : "Click Any 3 Tenors (2×Belly − Wings)"}</span>
+          <div class="tenor-pills" id="rvTenorStrip">
+            ${tens.map((t) => {
+              let cls = "", tag = "";
+              if (rvMode === "tenor") {
+                if (t === rvLegA) { cls = "leg-a"; tag = '<span class="badge-sm">A</span>'; }
+                else if (t === rvLegB) { cls = "leg-b"; tag = '<span class="badge-sm">B</span>'; }
+              } else {
+                const idx = rvFlyLegs.indexOf(t);
+                if (idx === 0) { cls = "leg-a"; tag = '<span class="badge-sm">W1</span>'; }
+                else if (idx === 1) { cls = "leg-b"; tag = '<span class="badge-sm">2×B</span>'; }
+                else if (idx === 2) { cls = "leg-c"; tag = '<span class="badge-sm">W2</span>'; }
+              }
+              return `<button class="tenor-btn ${cls}" type="button" data-ten="${t}">${t}${tag}</button>`;
+            }).join("")}
+          </div>
+        </div>
+      `;
+    } else {
+      const xTypes = [
+        ["bs", "Bond-Swap (IRS − KTB)"],
+        ["asw", "Asset-Swap (KTB − CCS)"],
+        ["basis", "Swap Basis (IRS − CCS)"],
+        ["krus", "Cross-Mkt (KTB − UST)"],
+        ["carry", "Carry (vs CD 91D)"],
+      ];
+      const xTens = getXAssetTenors(rvXType);
+      if (!xTens.includes(rvXTenor)) rvXTenor = xTens[xTens.length - 1] || xTens[0];
+
+      bar.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="eyebrow mute">Spread Type</span>
+          <div class="pill-strip" id="rvXTypeStrip">
+            ${xTypes.map(([id, lbl]) => `<button class="pill outline ${id === rvXType ? "active" : ""}" type="button" data-xt="${id}">${lbl}</button>`).join("")}
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="eyebrow mute">Tenor</span>
+          <div class="tenor-pills" id="rvXTenorStrip">
+            ${xTens.map((t) => `<button class="tenor-btn ${t === rvXTenor ? "leg-b" : ""}" type="button" data-xten="${t}">${t}</button>`).join("")}
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  function getXAssetTenors(xType) {
+    if (xType === "bs") return TENOR_ORDER.filter((t) => S["IRS" + t]?.data?.length >= 15 && S["KTB" + t]?.data?.length >= 15);
+    if (xType === "asw") return TENOR_ORDER.filter((t) => S["KTB" + t]?.data?.length >= 15 && S["CCS" + t]?.data?.length >= 15);
+    if (xType === "basis") return TENOR_ORDER.filter((t) => S["IRS" + t]?.data?.length >= 15 && S["CCS" + t]?.data?.length >= 15);
+    if (xType === "krus") return TENOR_ORDER.filter((t) => S["KTB" + t]?.data?.length >= 15 && S["UST" + t]?.data?.length >= 15);
+    if (xType === "carry") return ["1Y", "2Y", "3Y", "5Y", "10Y"].filter((t) => S["KTB" + t]?.data?.length >= 15 && S.CD91?.data?.length >= 15);
+    return [];
+  }
+
+  function getActiveRvSpread() {
+    let typeLbl = "", title = "", legs = [];
+    if (rvMode === "tenor") {
+      typeLbl = "TENOR SPREAD";
+      const hi = rvFlipped ? rvLegA : rvLegB;
+      const lo = rvFlipped ? rvLegB : rvLegA;
+      title = `${rvCurve} ${lo}s${hi}s (${hi} − ${lo})`;
+      legs = [[rvCurve + hi, 1], [rvCurve + lo, -1]];
+    } else if (rvMode === "fly") {
+      typeLbl = "BUTTERFLY";
+      const sorted = [...rvFlyLegs].sort((a, b) => tenorNum(a) - tenorNum(b));
+      const mult = rvFlipped ? -1 : 1;
+      title = `${rvCurve} ${sorted.join("/")} Fly (${rvFlipped ? "Wings − 2×Belly" : "2×Belly − Wings"})`;
+      legs = [[rvCurve + sorted[1], 2 * mult], [rvCurve + sorted[0], -1 * mult], [rvCurve + sorted[2], -1 * mult]];
+    } else {
+      const t = rvXTenor;
+      const m = rvFlipped ? -1 : 1;
+      if (rvXType === "bs") {
+        typeLbl = "BOND-SWAP SPREAD";
+        title = rvFlipped ? `KTB ${t} − IRS ${t}` : `Bond-Swap ${t} (IRS ${t} − KTB ${t})`;
+        legs = [["IRS" + t, m], ["KTB" + t, -m]];
+      } else if (rvXType === "asw") {
+        typeLbl = "ASSET-SWAP SPREAD";
+        title = rvFlipped ? `CCS ${t} − KTB ${t}` : `Asset-Swap ${t} (KTB ${t} − CCS ${t})`;
+        legs = [["KTB" + t, m], ["CCS" + t, -m]];
+      } else if (rvXType === "basis") {
+        typeLbl = "SWAP BASIS";
+        title = rvFlipped ? `CCS ${t} − IRS ${t}` : `Swap Basis ${t} (IRS ${t} − CCS ${t})`;
+        legs = [["IRS" + t, m], ["CCS" + t, -m]];
+      } else if (rvXType === "krus") {
+        typeLbl = "CROSS-MARKET";
+        title = rvFlipped ? `UST ${t} − KTB ${t}` : `KTB ${t} − UST ${t}`;
+        legs = [["KTB" + t, m], ["UST" + t, -m]];
+      } else {
+        typeLbl = "CARRY SPREAD";
+        title = rvFlipped ? `CD 91D − KTB ${t}` : `KTB ${t} − CD 91D`;
+        legs = [["KTB" + t, m], ["CD91", -m]];
+      }
+    }
+    const pts = computeLinearSpread(legs);
+    return { typeLbl, title, legs, pts, st: analyzeSpread(pts) };
+  }
+
+  function renderRvAnalysis() {
+    const { typeLbl, title, pts, st } = getActiveRvSpread();
+    $("#rvActiveType").textContent = typeLbl;
+    $("#rvActiveTitle").textContent = title;
+    $("#rvWindowTag").textContent = `Lookback: ${lbLabel()} · ${st ? st.w.length + " sessions" : ""}`;
+
+    if (!st) {
+      $("#rvStatRibbon").innerHTML = `<div class="stat-cell" style="grid-column:1/-1"><div class="k">Status</div><div class="v neutral">Insufficient overlapping history for this pair.</div></div>`;
+      drawLineChart($("#rvChart"), [], { empty: "Select an available tenor or inter-asset spread", h: 275 });
+      $("#rvTechStrip").innerHTML = "";
+      return;
+    }
+
+    $("#rvStatRibbon").innerHTML = [
+      ["Last Spread", `${st.last.toFixed(1)} bp`, `<span class="${chgClass(st.d1)}">${fmtSign(st.d1, 1)}</span> 1D · <span class="${chgClass(st.d5)}">${fmtSign(st.d5, 1)}</span> 1W`],
+      ["Window Mean", `${st.mean.toFixed(1)} bp`, `SD: ${st.sd.toFixed(1)} bp`],
+      ["±1 SD Band", `${st.m1.toFixed(1)} / ${st.p1.toFixed(1)}`, `68% range (bp)`],
+      ["±2 SD Band", `${st.m2.toFixed(1)} / ${st.p2.toFixed(1)}`, `95% range (bp)`],
+      ["Z-Score", `<span class="${Math.abs(st.z) >= 2 ? "up" : Math.abs(st.z) >= 1 ? "dn" : ""}">${fmtSign(st.z, 2, "σ")}</span>`, `${st.pct.toFixed(0)}th percentile`],
+      ["Mean Reversion", st.hl ? `${st.hl.toFixed(0)}d HL` : "Trending", st.rev != null ? `20D rev: ${Math.round(st.rev * 100)}% (${st.tot})` : "Few 1.75σ hits"],
+    ]
+      .map(([k, v, s]) => `<div class="stat-cell"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`)
+      .join("");
+
+    const chartLines = [{ n: title, c: "var(--blue)", pts: chartSlice(pts) }];
+    if (rvShowMA) {
+      chartLines.push({ n: "20D MA", c: "var(--amber)", dash: true, w: 1.5, pts: chartSlice(rollingMA(pts, 20)) });
+    }
+    drawLineChart($("#rvChart"), chartLines, {
+      bands: { m: st.mean, sd: st.sd },
+      fmt: (v) => v.toFixed(1),
+      h: 275,
       zero: true,
     });
+
+    const turning = Math.abs(st.z) < Math.abs(st.z5);
+    const maState = st.last > st.ma20 ? "above" : "below";
+    const rsiTag = st.rsi >= 70 ? "Overbought" : st.rsi <= 30 ? "Oversold" : "Neutral";
+    $("#rvTechStrip").innerHTML = `
+      <b>Technical &amp; Flow Readout:</b>
+      14D RSI <span class="mono"><b>${st.rsi.toFixed(0)}</b> (${rsiTag})</span> ·
+      Trading <b>${maState}</b> 20D MA (<span class="mono">${st.ma20.toFixed(1)} bp</span>) and 60D MA (<span class="mono">${st.ma60.toFixed(1)} bp</span>) ·
+      5D Z-velocity: <b>${turning ? "turning back toward mean" : "still extending"}</b> (<span class="mono">${fmtSign(st.z5, 2)}σ → ${fmtSign(st.z, 2)}σ</span>).
+    `;
   }
 
-  // ---------- Render: Correlations
-  function dailyChanges(k, kind) {
-    const p = S[k].data;
-    const out = new Map();
-    for (let i = 1; i < p.length; i++) {
-      out.set(p[i][0], kind === "pct" ? (p[i][1] / p[i - 1][1] - 1) * 100 : (p[i][1] - p[i - 1][1]) * 100);
+  function renderRvScreener() {
+    const rows = RV_UNIVERSE.map((sp) => {
+      const pts = computeLinearSpread(sp.legs);
+      const st = analyzeSpread(pts);
+      return { sp, pts, st };
+    }).filter((r) => r.st && (rvCatFilter === "All" || r.sp.cat === rvCatFilter));
+
+    rows.sort((a, b) => {
+      const getVal = (r) => {
+        if (rvSortCol === "z") return Math.abs(r.st.z);
+        if (rvSortCol === "hl") return r.st.hl ?? 999;
+        return r.st[rvSortCol] ?? -1e9;
+      };
+      return (getVal(a) - getVal(b)) * rvSortDir;
+    });
+
+    const zGauge = (z) => {
+      const c = Math.max(-3, Math.min(3, z));
+      const w = (Math.abs(c) / 3) * 50;
+      const col = Math.abs(z) >= 2 ? "var(--red)" : Math.abs(z) >= 1 ? "var(--amber)" : "var(--mute)";
+      return `<span class="zbar"><b></b><i style="${c >= 0 ? "left:50%" : "right:50%"};width:${w}%;background:${col}"></i></span>`;
+    };
+
+    $("#rvScreener tbody").innerHTML = rows
+      .map(({ sp, st }) => {
+        const absZ = Math.abs(st.z);
+        const sig =
+          absZ >= 2 ? `<span class="up"><b>▲ ${st.z > 0 ? "Wide" : "Tight"}</b></span>`
+          : absZ >= 1.25 ? `<span style="color:var(--amber);font-weight:600">● ${st.z > 0 ? "Wide" : "Tight"}</span>`
+          : `<span class="neutral">Neutral</span>`;
+        return `<tr class="row-click ${sp.id === rvSelectedScreenerId ? "sel" : ""}" data-spid="${sp.id}">
+          <td><b>${esc(sp.n)}</b> <span class="tag-sm" style="margin-left:4px">${esc(sp.cat)}</span></td>
+          <td class="mono">${st.last.toFixed(1)}</td>
+          <td class="mono ${chgClass(st.d1)}">${fmtSign(st.d1, 1)}</td>
+          <td class="mono ${chgClass(st.d5)}">${fmtSign(st.d5, 1)}</td>
+          <td class="mono">${st.mean.toFixed(1)}</td>
+          <td class="mono neutral">${st.m1.toFixed(0)}/${st.p1.toFixed(0)}</td>
+          <td class="mono neutral">${st.m2.toFixed(0)}/${st.p2.toFixed(0)}</td>
+          <td class="mono"><b>${fmtSign(st.z, 2)}</b></td>
+          <td>${zGauge(st.z)}</td>
+          <td class="mono">${st.pct.toFixed(0)}%</td>
+          <td class="mono">${st.hl ? st.hl.toFixed(0) + "d" : "—"}</td>
+          <td>${sig}</td>
+        </tr>`;
+      })
+      .join("");
+  }
+
+  function loadSpreadIntoWorkbench(sp) {
+    rvSelectedScreenerId = sp.id;
+    rvFlipped = false;
+    if (sp.t === "curve") {
+      rvMode = "tenor";
+      rvCurve = sp.ins;
+      rvLegA = sp.lo;
+      rvLegB = sp.hi;
+    } else if (sp.t === "fly") {
+      rvMode = "fly";
+      rvCurve = sp.ins;
+      rvFlyLegs = sp.legs.map(([k]) => k.replace(sp.ins, "")).sort((a, b) => tenorNum(a) - tenorNum(b));
+    } else if (["bs", "asw", "basis", "krus", "carry"].includes(sp.t)) {
+      rvMode = "xasset";
+      rvXType = sp.t;
+      rvXTenor = sp.ten;
     }
-    return out;
+    $$("#rvModeStrip button").forEach((b) => b.classList.toggle("active", b.dataset.rvmode === rvMode));
+    renderRvPicker();
+    renderRvAnalysis();
+    renderRvScreener();
   }
 
-  function pearson(a, b) {
-    const n = a.length;
-    if (n < 10) return null;
-    const ma = a.reduce((x, y) => x + y, 0) / n;
-    const mb = b.reduce((x, y) => x + y, 0) / n;
-    let s = 0, sa = 0, sb = 0;
-    for (let i = 0; i < n; i++) {
-      s += (a[i] - ma) * (b[i] - mb);
-      sa += (a[i] - ma) ** 2;
-      sb += (b[i] - mb) ** 2;
+  // ---------- View 4: Correlations & Hedge Betas
+  function dailyChgMap(k, kind) {
+    const pts = S[k]?.data || [];
+    const m = new Map();
+    for (let i = 1; i < pts.length; i++) {
+      const v = kind === "pct" ? (pts[i][1] / pts[i - 1][1] - 1) * 100 : (pts[i][1] - pts[i - 1][1]) * 100;
+      m.set(pts[i][0], v);
     }
-    return sa && sb ? s / Math.sqrt(sa * sb) : null;
+    return m;
   }
 
-  function alignedPairs(ka, kb) {
-    const metaA = CORR_KEYS.find((c) => c[0] === ka);
-    const metaB = CORR_KEYS.find((c) => c[0] === kb);
-    if (!metaA || !metaB || !S[ka] || !S[kb]) return [];
-    const A = dailyChanges(ka, metaA[1]);
-    const B = dailyChanges(kb, metaB[1]);
+  function alignedChanges(ky, kx) {
+    const my = CORR_ASSETS.find((c) => c[0] === ky);
+    const mx = CORR_ASSETS.find((c) => c[0] === kx);
+    if (!my || !mx || !S[ky] || !S[kx]) return [];
+    const A = dailyChgMap(ky, my[1]);
+    const B = dailyChgMap(kx, mx[1]);
     return [...A.keys()].filter((d) => B.has(d)).sort().map((d) => [d, A.get(d), B.get(d)]);
   }
 
-  function renderCorr() {
-    const ks = CORR_KEYS.map((c) => c[0]).filter((k) => S[k]);
+  function olsStats(pairs) {
+    const n = pairs.length;
+    if (n < 10) return null;
+    let sx = 0, sy = 0;
+    for (const [, y, x] of pairs) { sx += x; sy += y; }
+    const mx = sx / n, my = sy / n;
+    let sxy = 0, sxx = 0, syy = 0;
+    for (const [, y, x] of pairs) {
+      sxy += (x - mx) * (y - my);
+      sxx += (x - mx) ** 2;
+      syy += (y - my) ** 2;
+    }
+    if (!sxx || !syy) return null;
+    const r = sxy / Math.sqrt(sxx * syy);
+    const beta = sxy / sxx;
+    const alpha = my - beta * mx;
+    return { r, r2: r * r, beta, alpha, n };
+  }
+
+  function renderCorrelations() {
+    const ks = CORR_ASSETS.map((c) => c[0]).filter((k) => S[k]?.data?.length >= 25);
+    $("#corrWindowMeta").textContent = `${lbLabel()} window`;
     if (ks.length < 2) {
-      $("#corrHeat").innerHTML = "<tr><td>Not enough series loaded.</td></tr>";
+      $("#corrMatrix").innerHTML = "<tr><td>Not enough series.</td></tr>";
       return;
     }
-    const color = (r) => {
+    if (!ks.includes(corrY)) corrY = ks.includes("KTB10Y") ? "KTB10Y" : ks[0];
+    if (!ks.includes(corrX) || corrX === corrY) corrX = ks.includes("UST10Y") ? "UST10Y" : ks[1];
+
+    const heatBg = (r) => {
       if (r == null) return "transparent";
       const a = Math.min(1, Math.abs(r));
-      return r > 0 ? `rgba(224, 58, 47, ${a * 0.72})` : `rgba(59, 142, 234, ${a * 0.72})`;
+      return r > 0 ? `rgba(184, 29, 36, ${a * 0.62})` : `rgba(13, 79, 139, ${a * 0.62})`;
     };
 
-    let h = `<thead><tr><th></th>${ks.map((k) => `<th style="text-align:center">${esc(nm(k))}</th>`).join("")}</tr></thead><tbody>`;
+    let h = `<thead><tr><th></th>${ks.map((k) => `<th>${esc(nm(k).replace(" ", "<br>"))}</th>`).join("")}</tr></thead><tbody>`;
     for (const a of ks) {
-      h += `<tr><td><b>${esc(nm(a))}</b></td>`;
+      h += `<tr><td>${esc(nm(a))}</td>`;
       for (const b of ks) {
-        const p = cutWindow(alignedPairs(a, b));
-        const r = a === b ? 1 : pearson(p.map((x) => x[1]), p.map((x) => x[2]));
-        const strong = r != null && Math.abs(r) > 0.55 ? "color:#fff;font-weight:700" : "";
-        h += `<td class="${a === b ? "" : "cell"}" data-a="${a}" data-b="${b}" style="background:${color(r)};${strong}" title="${esc(nm(a))} vs ${esc(nm(b))}: n=${p.length}">${r == null ? "–" : r.toFixed(2)}</td>`;
+        if (a === b) {
+          h += `<td style="color:var(--mute)">1.00</td>`;
+          continue;
+        }
+        const pairs = sliceWindow(alignedChanges(a, b));
+        const st = olsStats(pairs);
+        const r = st?.r;
+        const hi = r != null && Math.abs(r) >= 0.5 ? "color:#fff;font-weight:700" : "";
+        const sel = a === corrY && b === corrX ? "sel" : "";
+        h += `<td class="cell ${sel}" data-y="${a}" data-x="${b}" style="background:${heatBg(r)};${hi}" title="${nm(a)} vs ${nm(b)}: r=${r?.toFixed(2) ?? "–"}, β=${st?.beta.toFixed(2) ?? "–"} (n=${pairs.length})">${r == null ? "–" : r.toFixed(2)}</td>`;
       }
       h += "</tr>";
     }
-    $("#corrHeat").innerHTML = h + "</tbody>";
+    $("#corrMatrix").innerHTML = h + "</tbody>";
 
     const opts = ks.map((k) => `<option value="${k}">${esc(nm(k))}</option>`).join("");
-    for (const [selId, def] of [
-      ["#corrA", ks.includes("KTBF10Y") ? "KTBF10Y" : ks[0]],
-      ["#corrB", ks.includes("UST10Y") ? "UST10Y" : ks[1]],
-    ]) {
-      const el = $(selId);
-      const prev = el.value;
-      el.innerHTML = opts;
-      el.value = ks.includes(prev) ? prev : def;
-    }
-    renderRollingCorr();
+    $("#corrSelA").innerHTML = opts; $("#corrSelA").value = corrY;
+    $("#corrSelB").innerHTML = opts; $("#corrSelB").value = corrX;
+
+    renderRollAndScatter();
   }
 
-  function renderRollingCorr() {
-    const a = $("#corrA").value;
-    const b = $("#corrB").value;
-    if (!a || !b || a === b) {
-      lineChart($("#rollCorrChart"), [], { empty: "Pick two different series", h: 250 });
+  function renderRollAndScatter() {
+    if (corrY === corrX) {
+      drawLineChart($("#rollChart"), [], { empty: "Select two different instruments", h: 205 });
+      drawScatterChart($("#scatterChart"), [], { h: 215 });
+      $("#betaStats").textContent = "";
       return;
     }
-    const p = alignedPairs(a, b);
-    const out = [];
-    for (let i = 60; i <= p.length; i++) {
-      const w = p.slice(i - 60, i);
-      const r = pearson(w.map((x) => x[1]), w.map((x) => x[2]));
-      if (r != null) out.push([w[59][0], +r.toFixed(3)]);
+
+    const allPairs = alignedChanges(corrY, corrX);
+    const roll = [];
+    for (let i = 60; i <= allPairs.length; i++) {
+      const st = olsStats(allPairs.slice(i - 60, i));
+      if (st) roll.push([allPairs[i - 1][0], +st.r.toFixed(3)]);
     }
-    lineChart($("#rollCorrChart"), [{ pts: chartWindow(out), c: "var(--blue)", n: `${nm(a)} vs ${nm(b)}` }], {
-      fmt: (v) => v.toFixed(2),
-      h: 250,
-      zero: true,
-      empty: "Not enough overlapping history",
+
+    $("#rollTitle").textContent = `Rolling 60D Correlation: ${nm(corrY)} vs ${nm(corrX)}`;
+    drawLineChart($("#rollChart"), [{ n: `${nm(corrY)} vs ${nm(corrX)}`, c: "var(--blue)", pts: chartSlice(roll) }], {
+      fmt: (v) => v.toFixed(2), h: 205, zero: true, empty: "Insufficient overlapping history",
+    });
+
+    const winPairs = sliceWindow(allPairs);
+    const reg = olsStats(winPairs);
+    const uY = CORR_ASSETS.find((c) => c[0] === corrY)?.[1] || "bp";
+    const uX = CORR_ASSETS.find((c) => c[0] === corrX)?.[1] || "bp";
+    $("#betaTitle").textContent = `Daily Sensitivity: Δ${nm(corrY)} (${uY}) on Δ${nm(corrX)} (${uX})`;
+    if (reg) {
+      const mult = uX === "bp" ? 10 : 1;
+      $("#betaStats").textContent = `r = ${reg.r.toFixed(2)} · β = ${reg.beta.toFixed(2)} (per +${mult}${uX} → ${fmtSign(reg.beta * mult, 1)}${uY}) · R² = ${(reg.r2 * 100).toFixed(0)}% · n=${reg.n}`;
+    } else {
+      $("#betaStats").textContent = "";
+    }
+    drawScatterChart($("#scatterChart"), winPairs, {
+      beta: reg?.beta, alpha: reg?.alpha, h: 215,
+      xLabel: `Δ ${nm(corrX)} (${uX})`, yLabel: `Δ ${nm(corrY)} (${uY})`,
     });
   }
 
-  // ---------- Render: News
-  function ago(t) {
-    const m = (Date.now() - Date.parse(t)) / 6e4;
-    if (m < 60) return Math.max(1, Math.round(m)) + "m ago";
-    if (m < 1440) return Math.round(m / 60) + "h ago";
-    return Math.round(m / 1440) + "d ago";
+  // ---------- View 5: Multi-Factor Trade Generation Engine
+  function macroSnapshot() {
+    const chg20 = (k, isPct) => {
+      const pts = S[k]?.data;
+      if (!pts || pts.length < 21) return null;
+      const a = pts.at(-1)[1], b = pts.at(-21)[1];
+      return isPct ? (a / b - 1) * 100 : (a - b) * 100;
+    };
+    return {
+      fxLevel: S.USDKRW?.data?.at(-1)?.[1],
+      fx20: chg20("USDKRW", true),
+      kospi20: chg20("KOSPI", true),
+      ust10_20: chg20("UST10Y", false),
+      ktb3_20: chg20("KTB3Y", false),
+      cd91: S.CD91?.data?.at(-1)?.[1],
+    };
   }
 
-  function renderNews() {
-    const all = D?.news || [];
-    const tags = ["All", ...new Set(all.map((n) => n.tag))];
-    $("#newsChips").innerHTML = tags
-      .map((t) => `<button class="chip" type="button" aria-pressed="${t === newsTag}" data-tag="${esc(t)}">${esc(t)}</button>`)
-      .join("");
+  function generateTradeIdeas() {
+    const mac = macroSnapshot();
+    const candidates = [];
 
-    const q = newsQuery.trim().toLowerCase();
-    const filtered = all.filter(
-      (n) =>
-        (newsTag === "All" || n.tag === newsTag) &&
-        (!q || n.title.toLowerCase().includes(q) || (n.source || "").toLowerCase().includes(q))
-    );
-    const shown = newsAll ? filtered : filtered.slice(0, 12);
-    $("#newsMoreBtn").hidden = filtered.length <= 12;
-    $("#newsMoreBtn").textContent = newsAll ? "Show fewer" : `Show all ${filtered.length} headlines`;
+    for (const sp of RV_UNIVERSE) {
+      const pts = computeLinearSpread(sp.legs);
+      const st = analyzeSpread(pts);
+      if (!st || st.sd < 0.8) continue;
 
-    $("#newsList").innerHTML = shown.length
-      ? shown
-          .map(
-            (n) => `<a class="news-item" href="${esc(n.url)}" target="_blank" rel="noopener">
-              <div class="news-title">${esc(n.title)}</div>
-              <div class="news-meta"><span class="tag">${esc(n.tag)}</span><span>${esc(n.source || "Wire")}</span><span>·</span><span>${n.time ? esc(ago(n.time)) : ""}</span></div>
-            </a>`
-          )
-          .join("")
-      : '<p class="sec-sub">No matching headlines in this pull.</p>';
+      const absZ = Math.abs(st.z);
+      if (absZ < 0.85) continue;
+
+      const wide = st.z > 0;
+      const bt = quickBacktest(pts);
+      const turning = Math.abs(st.z) < Math.abs(st.z5);
+      const rsiExtreme = (wide && st.rsi >= 65) || (!wide && st.rsi <= 35);
+
+      // Composite conviction score (0 - 100)
+      let score = Math.min(45, absZ * 18);
+      if (st.hl && st.hl <= 35) score += 18;
+      else if (st.hl && st.hl <= 70) score += 10;
+      if (turning) score += 10;
+      if (rsiExtreme) score += 8;
+      if (bt && bt.n >= 3 && bt.winRate >= 58 && bt.sharpe > 0.3) score += 14;
+      if (st.rev != null && st.rev >= 0.6) score += 7;
+
+      // Execution levels (Entry, Target, Stop, R:R)
+      const entry = st.last;
+      const target = +(st.mean + Math.sign(st.z) * 0.25 * st.sd).toFixed(1);
+      const reward = Math.abs(entry - target);
+      const rawStopDist = Math.max(reward / 1.8, Math.min(1.25 * st.sd, Math.abs(st.mean + Math.sign(st.z) * 3.1 * st.sd - entry)));
+      const stop = +(entry + Math.sign(st.z) * Math.max(4.0, rawStopDist)).toFixed(1);
+      const risk = Math.abs(stop - entry);
+      const rr = risk > 0 ? reward / risk : 1.0;
+
+      // Direction & DV01-neutral trade structure
+      let action = "", struct = "", macroBullet = "", group = "Curve";
+      if (sp.t === "curve") {
+        group = "Curve";
+        action = wide ? `Flatten ${sp.n}` : `Steepen ${sp.n}`;
+        struct = wide
+          ? `Receive / Long ${sp.ins} ${sp.hi} vs Pay / Short ${sp.ins} ${sp.lo} (DV01-neutral)`
+          : `Pay / Short ${sp.ins} ${sp.hi} vs Receive / Long ${sp.ins} ${sp.lo} (DV01-neutral)`;
+        macroBullet = wide
+          ? `Long-end supply / global term-premium pushed slope to the ${st.pct.toFixed(0)}th pctile; ${mac.ust10_20 != null ? `UST 10Y moved ${fmtSign(mac.ust10_20, 1, "bp")} over 20D` : "curve steepness looks stretched vs BOK terminal anchor"}.`
+          : `Flat/inverted slope (${st.last.toFixed(1)} bp) leaves thin carry for flatteners; ${mac.ktb3_20 != null ? `front-end KTB 3Y shifted ${fmtSign(mac.ktb3_20, 1, "bp")} over 20D` : "asymmetrical steepening risk if BOK eases or issuance weighs on long end"}.`;
+      } else if (sp.t === "fly") {
+        group = "Curve";
+        action = wide ? `Receive Belly on ${sp.n}` : `Pay Belly on ${sp.n}`;
+        struct = wide
+          ? `Long / Receive belly vs Short / Pay 50/50 DV01 wings`
+          : `Short / Pay belly vs Long / Receive 50/50 DV01 wings`;
+        macroBullet = wide
+          ? `Belly has cheapened to ${fmtSign(st.z, 2, "σ")} vs wings; neutral to parallel level risk and historically reverts after auction supply clears.`
+          : `Belly looks rich at ${fmtSign(st.z, 2, "σ")} vs wings; offers low-beta exposure to curvature normalization without directional duration risk.`;
+      } else if (sp.t === "bs") {
+        group = "Swap";
+        action = wide ? `Tighten ${sp.ten} Bond-Swap` : `Widen ${sp.ten} Bond-Swap`;
+        struct = wide
+          ? `Receive KRW IRS ${sp.ten} vs Sell Cash KTB ${sp.ten}`
+          : `Buy Cash KTB ${sp.ten} vs Pay KRW IRS ${sp.ten}`;
+        macroBullet = wide
+          ? `IRS trades rich/high vs cash KTB (${st.last.toFixed(1)} bp, ${st.pct.toFixed(0)}th pctile), typically driven by offshore paying or hedging flows that mean-revert.`
+          : `Cash KTB cheapened relative to IRS (${st.last.toFixed(1)} bp); attractive swap-spread widener if foreign KTB inflows stabilize.`;
+      } else if (sp.t === "asw") {
+        group = "Swap";
+        action = wide ? `Buy ${sp.ten} KTB on Asset-Swap` : `Fade ${sp.ten} Asset-Swap Richness`;
+        struct = wide
+          ? `Buy Cash KTB ${sp.ten} + Pay KRW CCS ${sp.ten} (lock USD-hedged pickup)`
+          : `Sell KTB ${sp.ten} + Receive KRW CCS ${sp.ten}`;
+        macroBullet = `Asset-swap pickup is driven by USD funding & exporter FX hedging; USDKRW is ${mac.fxLevel ? mac.fxLevel.toFixed(1) : "n/a"} (${mac.fx20 != null ? fmtSign(mac.fx20, 1, "%") + " 20D" : "stable"}), directly influencing offshore CCS receiving demand.`;
+      } else if (sp.t === "basis") {
+        group = "Swap";
+        action = wide ? `Narrow ${sp.ten} IRS−CCS Basis` : `Widen ${sp.ten} IRS−CCS Basis`;
+        struct = wide
+          ? `Receive IRS ${sp.ten} vs Pay CCS ${sp.ten}`
+          : `Pay IRS ${sp.ten} vs Receive CCS ${sp.ten}`;
+        macroBullet = `Cross-currency basis reflects onshore USD liquidity vs KRW funding; USDKRW 20D move (${mac.fx20 != null ? fmtSign(mac.fx20, 1, "%") : "n/a"}) is the key catalyst to watch for basis normalization.`;
+      } else if (sp.t === "krus") {
+        group = "Macro";
+        action = wide ? `Long KTB ${sp.ten} vs Short UST ${sp.ten}` : `Short KTB ${sp.ten} vs Long UST ${sp.ten}`;
+        struct = wide
+          ? `Receive/Buy KTB ${sp.ten} vs Pay/Sell UST ${sp.ten} (DV01-neutral)`
+          : `Pay/Sell KTB ${sp.ten} vs Receive/Buy UST ${sp.ten} (DV01-neutral)`;
+        macroBullet = `Cross-market spread sits at ${st.last.toFixed(1)} bp (${st.pct.toFixed(0)}th pctile); UST 10Y moved ${mac.ust10_20 != null ? fmtSign(mac.ust10_20, 1, "bp") : "n/a"} over 20D — monitor BOK vs Fed policy divergence and FX hedge cost.`;
+      } else {
+        group = "Macro";
+        action = wide ? `Capture Carry: Long ${sp.n}` : `Fade Carry Compression: ${sp.n}`;
+        struct = wide ? `Receive/Long KTB ${sp.ten} vs Funding (CD 91D)` : `Pay/Short KTB ${sp.ten} vs Funding (CD 91D)`;
+        macroBullet = `CD 91D anchors front-end funding at ${mac.cd91 ? mac.cd91.toFixed(2) + "%" : "n/a"}; ${wide ? "elevated positive carry cushions entry while waiting for mean reversion." : "negative/thin carry penalizes longs unless aggressive BOK cuts are priced."}`;
+      }
+
+      const conv = score >= 68 ? "high" : score >= 50 ? "tactical" : "watch";
+      const convLabel = conv === "high" ? "High Conviction" : conv === "tactical" ? "Tactical" : "Watchlist";
+
+      const bullets = [
+        `<b>Statistical Stretch:</b> Trading at ${st.last.toFixed(1)} bp (${fmtSign(st.z, 2, "σ")}, ${st.pct.toFixed(0)}th pctile of ${lbLabel()} range; mean ${st.mean.toFixed(1)} bp, ±2σ at ${st.m2.toFixed(0)}/${st.p2.toFixed(0)} bp).`,
+        `<b>Technical &amp; Speed:</b> 14D RSI at ${st.rsi.toFixed(0)} and 5D z-score is ${turning ? "already turning back toward mean" : "still extending (scale in on confirmation)"}${st.hl ? `; OU half-life ≈ ${st.hl.toFixed(0)} trading days` : ""}.`,
+        `<b>Macro / Flow Driver:</b> ${macroBullet}`,
+      ];
+      if (bt && bt.n >= 2) {
+        bullets.push(
+          `<b>Backtest Check (60D Rolling Z):</b> ${bt.winRate.toFixed(0)}% win rate across ${bt.n} signals (avg ${fmtSign(bt.avgPnl, 1, "bp")}/trade, avg hold ${bt.avgHold.toFixed(0)}d, Sharpe ${bt.sharpe.toFixed(2)}).`
+        );
+      }
+
+      candidates.push({
+        sp, st, bt, score, conv, convLabel, group,
+        action, struct, entry, target, stop, rr,
+        horizon: st.hl ? `${Math.max(5, Math.round(st.hl * 0.8))}–${Math.min(45, Math.round(st.hl * 1.6))}d` : "10–25d",
+        bullets,
+      });
+    }
+
+    candidates.sort((a, b) => b.score - a.score);
+    cachedIdeas = candidates;
   }
 
-  // ---------- Render: Sources & Log
-  function renderSources() {
-    const order = [
-      "KTB1Y", "KTB2Y", "KTB3Y", "KTB5Y", "KTB10Y", "KTB20Y", "KTB30Y", "CD91",
-      "KTBF3Y", "KTBF10Y",
-      "UST3M", "UST1Y", "UST2Y", "UST3Y", "UST5Y", "UST10Y", "UST20Y", "UST30Y",
-      "SOFR", "SOFR30", "SOFR90", "USDKRW", "KOSPI", "DXY",
-      "IRS2Y", "IRS5Y", "IRS10Y", "CCS2Y", "CCS5Y", "CCS10Y",
-    ];
-    const extra = Object.keys(S).filter((k) => !order.includes(k));
-    const liveCnt = Object.values(S).filter((s) => s.kind === "live").length;
-    $("#srcSummary").textContent = `${liveCnt} live · ${Object.keys(S).length} total active`;
+  function renderTicketHTML(it) {
+    return `<article class="ticket ${it.conv}">
+      <div class="ticket-top">
+        <span class="conv-badge ${it.conv}">${esc(it.convLabel)}</span>
+        <span class="mono" style="font-size:11.5px;color:var(--mute)">Z ${fmtSign(it.st.z, 2, "σ")} · ${esc(it.sp.cat)}</span>
+      </div>
+      <div>
+        <h3 class="ticket-title">${esc(it.action)}</h3>
+        <p class="ticket-struct">${esc(it.struct)}</p>
+      </div>
+      <div class="exec-grid">
+        <div class="exec-cell"><div class="k">Entry</div><div class="v">${it.entry.toFixed(1)} bp</div></div>
+        <div class="exec-cell"><div class="k">Target / Exit</div><div class="v dn">${it.target.toFixed(1)} bp</div></div>
+        <div class="exec-cell"><div class="k">Stop Loss</div><div class="v up">${it.stop.toFixed(1)} bp</div></div>
+        <div class="exec-cell"><div class="k">R:R / Hold</div><div class="v">${it.rr.toFixed(1)}x · ${esc(it.horizon)}</div></div>
+      </div>
+      <ul class="ticket-bullets">
+        ${it.bullets.map((b) => `<li>${b}</li>`).join("")}
+      </ul>
+      <div class="ticket-foot">
+        <span>Mean: <b class="mono">${it.st.mean.toFixed(1)}bp</b> · 1D: <b class="mono ${chgClass(it.st.d1)}">${fmtSign(it.st.d1, 1)}</b></span>
+        <button class="tool-btn" type="button" data-inspect="${it.sp.id}">Inspect chart →</button>
+      </div>
+    </article>`;
+  }
 
-    $("#srcTable tbody").innerHTML = [...order, ...extra]
+  function renderIdeasView() {
+    const list = cachedIdeas.filter((it) => ideasCatFilter === "All" || it.group === ideasCatFilter);
+    $("#ideasGrid").innerHTML = list.length
+      ? list.map(renderTicketHTML).join("")
+      : '<div class="plate" style="grid-column:1/-1"><p class="sec-note">No spreads meet the ≥0.85σ stretch threshold in this category and lookback. Try widening the lookback or switching category.</p></div>';
+  }
+
+  // ---------- Data Provenance Modal & CSV Parsing
+  function renderSourcesModal() {
+    const keys = Object.keys(S).sort();
+    const liveN = keys.filter((k) => S[k].kind === "live").length;
+    $("#srcSummary").textContent = `Active Feeds (${liveN} Live · ${keys.length} Total)`;
+    $("#srcTable tbody").innerHTML = keys
       .map((k) => {
         const s = S[k];
         return `<tr>
           <td><b>${esc(nm(k))}</b></td>
-          <td><span class="tag ${s ? esc(s.kind) : "missing"}">${s ? esc(s.kind) : "missing"}</span></td>
-          <td class="mono">${s ? esc(s.data.at(-1)[0]) : "–"}</td>
-          <td class="mono">${s ? s.data.length : "–"}</td>
-          <td style="text-align:left;white-space:normal;color:var(--ink-soft)">${
-            s
-              ? esc(s.source)
-              : /^(IRS|CCS)/.test(k)
-              ? "No free public feed — paste CSV on the right."
-              : "Not loaded in latest fetch."
-          }</td>
+          <td><span class="tag-sm ${esc(s.kind)}">${esc(s.kind)}</span></td>
+          <td class="mono">${esc(s.data.at(-1)[0])}</td>
+          <td class="mono">${s.data.length}</td>
+          <td style="text-align:left;color:var(--ink-2);white-space:normal">${esc(s.source)}</td>
         </tr>`;
       })
       .join("");
-
-    const logs = D?.log || [];
-    $("#fetchLog").textContent = logs.length
-      ? logs.map((l) => `${l.ok ? "[OK] " : "[ERR]"} ${l.source}: ${l.msg}`).join("\n")
-      : "No log entries.";
   }
 
-  // ---------- CSV Parsing & Data Build
   function parseCSV(txt) {
     const lines = txt.trim().split(/\r?\n/).map((l) => l.split(/[,\t]/).map((x) => x.trim()));
-    if (lines.length < 2) throw new Error("CSV needs a header row and at least one data row");
+    if (lines.length < 2) throw new Error("CSV needs header + at least 1 row");
     const hdr = lines[0];
     const di = hdr.findIndex((h) => /date/i.test(h));
-    if (di < 0) throw new Error("Header must include a 'date' column");
+    if (di < 0) throw new Error("Missing 'date' column");
     const out = {};
     hdr.forEach((h, i) => {
       if (i === di) return;
       const k = h.toUpperCase().replace(/\s+/g, "");
-      if (!/^(IRS|CCS)\d+Y$|^CD91$/.test(k)) return;
+      if (!/^(IRS|CCS|KTB)\d+Y$|^CD91$/.test(k)) return;
       const pts = lines
         .slice(1)
         .filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r[di] || "") && r[i] !== "" && !isNaN(+r[i]))
         .map((r) => [r[di], +r[i]])
         .sort((a, b) => (a[0] < b[0] ? -1 : 1));
       if (pts.length) {
-        out[k] = {
-          label: nm(k),
-          unit: "%",
-          source: "Desk CSV (browser localStorage)",
-          kind: "manual",
-          data: pts,
-        };
+        out[k] = { label: nm(k), unit: "%", source: "Desk CSV (browser localStorage)", kind: "manual", data: pts };
       }
     });
-    if (!Object.keys(out).length) throw new Error("No valid IRS/CCS/CD91 columns found");
+    if (!Object.keys(out).length) throw new Error("No valid IRS/CCS/KTB/CD91 columns found");
     return out;
   }
 
-  function buildSeries() {
+  function buildData() {
     S = { ...(D?.series || {}) };
     try {
-      const saved = localStorage.getItem(LS_CSV);
-      if (saved) {
-        Object.assign(S, parseCSV(saved));
-        $("#csvPaste").value = saved;
+      const csv = localStorage.getItem(LS_CSV);
+      if (csv) {
+        Object.assign(S, parseCSV(csv));
+        $("#csvInput").value = csv;
       }
     } catch {}
-    // Client-side futures proxy fallback
+    // Client-side KTBF proxy fallback
     const px = (y, n) => {
       const r = y / 200;
       let sum = 0;
@@ -1087,9 +1408,7 @@
     for (const [k, src, n] of [["KTBF3Y", "KTB3Y", 3], ["KTBF10Y", "KTB10Y", 10]]) {
       if (!S[k] && S[src]) {
         S[k] = {
-          label: `${k} (yield-implied)`,
-          unit: "price",
-          kind: "proxy",
+          label: `${k} (yield-implied)`, unit: "price", kind: "proxy",
           source: `Proxy: 5% coupon ${n}Y notional priced off cash ${src}`,
           data: S[src].data.map(([d, v]) => [d, +px(v, n).toFixed(4)]),
         };
@@ -1097,85 +1416,108 @@
     }
   }
 
+  function renderActiveView() {
+    if (!D) return;
+    if (activeView === "brief") renderBrief();
+    else if (activeView === "curves") renderFullCurves();
+    else if (activeView === "rv") { renderRvPicker(); renderRvAnalysis(); renderRvScreener(); }
+    else if (activeView === "corr") renderCorrelations();
+    else if (activeView === "ideas") renderIdeasView();
+  }
+
   function renderAll() {
-    renderKpis();
-    renderNotices();
-    renderCurves();
-    renderTiles();
-    renderSignals();
-    populateBuilderSelects();
-    renderPairMatrix();
-    renderLabAndBacktest();
-    renderCorr();
-    renderNews();
-    renderSources();
+    generateTradeIdeas();
+    renderTopTape();
+    renderSourcesModal();
+    renderActiveView();
+  }
+
+  function switchView(v) {
+    activeView = v;
+    $$("#mainNav .tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+    $$(".view").forEach((el) => el.classList.toggle("active", el.id === `view-${v}`));
+    renderActiveView();
+    window.scrollTo({ top: 0, behavior: "instant" });
   }
 
   async function loadData(bust = false) {
-    $("#asof").textContent = "Loading live market data…";
+    $("#asof").textContent = "Loading live feeds…";
     try {
       const r = await fetch("data/krw.json" + (bust ? "?t=" + Date.now() : ""));
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       D = await r.json();
-      buildSeries();
+      buildData();
       const gen = new Date(D.generated);
-      const ageHrs = (Date.now() - gen.getTime()) / 36e5;
-      $("#statusDot").className = "status-dot" + (ageHrs > 48 ? " stale" : "");
-      $("#asof").textContent = `Updated ${gen.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · EOD public feeds`;
+      const hrs = (Date.now() - gen.getTime()) / 36e5;
+      $("#livePip").className = "live-pip" + (hrs > 48 ? " stale" : "");
+      $("#asof").textContent = `Updated ${gen.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · Live EOD`;
       renderAll();
     } catch (e) {
-      $("#statusDot").className = "status-dot err";
-      $("#asof").textContent = `Could not load data/krw.json (${e.message})`;
+      $("#livePip").className = "live-pip err";
+      $("#asof").textContent = `Feed error (${e.message})`;
     }
   }
 
-  // ---------- Theme
+  // ---------- Theme Toggle (Light-First Broadsheet)
   function applyTheme(t) {
-    document.documentElement.dataset.theme = t;
-    $("#themeBtn").textContent = t === "light" ? "Dark" : "Light";
+    if (t === "dark") {
+      document.documentElement.dataset.theme = "dark";
+      $("#themeBtn").textContent = "◐ Light";
+    } else {
+      delete document.documentElement.dataset.theme;
+      $("#themeBtn").textContent = "◐ Dark";
+    }
     try { localStorage.setItem(LS_THEME, t); } catch {}
   }
-
-  const initTheme = (() => {
-    try {
-      const s = localStorage.getItem(LS_THEME);
-      if (s === "light" || s === "dark") return s;
-    } catch {}
-    return "dark";
-  })();
-  applyTheme(initTheme);
-
-  // ---------- Events
+  applyTheme((() => { try { return localStorage.getItem(LS_THEME) || "light"; } catch { return "light"; } })());
   $("#themeBtn").addEventListener("click", () => {
-    applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+    applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
   });
 
-  $("#lbSeg").addEventListener("click", (e) => {
+  // ---------- Event Wiring
+  $("#mainNav").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-view]");
+    if (b) switchView(b.dataset.view);
+  });
+
+  document.addEventListener("click", (e) => {
+    const jump = e.target.closest("[data-jump]");
+    if (jump) { switchView(jump.dataset.jump); return; }
+    const nav = e.target.closest("[data-nav]");
+    if (nav) { e.preventDefault(); switchView(nav.dataset.nav); return; }
+    const insp = e.target.closest("[data-inspect]");
+    if (insp) {
+      const sp = RV_UNIVERSE.find((x) => x.id === insp.dataset.inspect);
+      if (sp) {
+        switchView("rv");
+        loadSpreadIntoWorkbench(sp);
+      }
+    }
+  });
+
+  // Global Lookback
+  $("#lbStrip").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-lb]");
     if (!b) return;
-    $$("#lbSeg button").forEach((x) => x.classList.remove("active"));
+    $$("#lbStrip button").forEach((x) => x.classList.remove("active"));
     b.classList.add("active");
-    const v = b.dataset.lb;
-    if (v === "custom") {
+    if (b.dataset.lb === "custom") {
       lbMode = "custom";
-      $("#customRange").classList.add("open");
+      $("#customDates").classList.add("open");
       if (!$("#dateFrom").value) {
-        const d = new Date();
-        d.setFullYear(d.getFullYear() - 1);
+        const d = new Date(); d.setFullYear(d.getFullYear() - 1);
         $("#dateFrom").value = d.toISOString().slice(0, 10);
         $("#dateTo").value = new Date().toISOString().slice(0, 10);
       }
       dateFrom = $("#dateFrom").value;
       dateTo = $("#dateTo").value;
     } else {
-      lbMode = parseInt(v, 10);
-      $("#customRange").classList.remove("open");
+      lbMode = parseInt(b.dataset.lb, 10);
+      $("#customDates").classList.remove("open");
     }
     if (D) {
-      renderSignals();
-      renderPairMatrix();
-      renderLabAndBacktest();
-      renderCorr();
+      generateTradeIdeas();
+      renderActiveView();
     }
   });
 
@@ -1184,221 +1526,258 @@
       dateFrom = $("#dateFrom").value;
       dateTo = $("#dateTo").value;
       if (D && lbMode === "custom") {
-        renderSignals();
-        renderPairMatrix();
-        renderLabAndBacktest();
-        renderCorr();
+        generateTradeIdeas();
+        renderActiveView();
       }
     });
   }
 
-  $("#curveModeSeg").addEventListener("click", (e) => {
-    const b = e.target.closest("button[data-mode]");
+  // Brief Controls
+  $("#briefNewsFilter").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-ncat]");
     if (!b) return;
-    $$("#curveModeSeg button").forEach((x) => x.classList.remove("active"));
-    b.classList.add("active");
-    curveMode = b.dataset.mode;
-    if (D) renderCurves();
+    newsCat = b.dataset.ncat;
+    wireExpanded = false;
+    renderBriefWire();
   });
 
-  $("#sigTable thead").addEventListener("click", (e) => {
+  $("#wireMoreBtn").addEventListener("click", () => {
+    wireExpanded = !wireExpanded;
+    renderBriefWire();
+  });
+
+  $("#briefCurveToggle").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-cview]");
+    if (!b) return;
+    $$("#briefCurveToggle button").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    briefCurveView = b.dataset.cview;
+    renderBriefCurves();
+  });
+
+  $("#briefCurveTable tbody").addEventListener("click", (e) => {
+    const tr = e.target.closest("tr[data-ten]");
+    if (!tr) return;
+    const t = tr.dataset.ten;
+    switchView("rv");
+    if (S["IRS" + t] && S["KTB" + t]) {
+      rvMode = "xasset"; rvXType = "bs"; rvXTenor = t; rvFlipped = false;
+    } else {
+      rvMode = "tenor"; rvCurve = "KTB"; rvLegA = t === "10Y" ? "3Y" : t; rvLegB = "10Y"; rvFlipped = false;
+    }
+    $$("#rvModeStrip button").forEach((b) => b.classList.toggle("active", b.dataset.rvmode === rvMode));
+    renderRvPicker();
+    renderRvAnalysis();
+    renderRvScreener();
+  });
+
+  // Full Curves Controls
+  $("#fullCurveSel").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-fc]");
+    if (!b) return;
+    $$("#fullCurveSel button").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    fullCurveView = b.dataset.fc;
+    renderFullCurves();
+  });
+
+  // RV Mode & Two-Click Picker Controls
+  $("#rvModeStrip").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-rvmode]");
+    if (!b) return;
+    $$("#rvModeStrip button").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    rvMode = b.dataset.rvmode;
+    rvFlipped = false;
+    renderRvPicker();
+    renderRvAnalysis();
+  });
+
+  $("#rvPickerBar").addEventListener("click", (e) => {
+    const cb = e.target.closest("button[data-rvc]");
+    if (cb) {
+      rvCurve = cb.dataset.rvc;
+      rvFlipped = false;
+      renderRvPicker();
+      renderRvAnalysis();
+      return;
+    }
+    const tb = e.target.closest("button[data-ten]");
+    if (tb) {
+      const t = tb.dataset.ten;
+      if (rvMode === "tenor") {
+        if (t === rvLegB) return;
+        if (t === rvLegA) {
+          const tmp = rvLegA; rvLegA = rvLegB; rvLegB = tmp;
+        } else {
+          rvLegA = rvLegB;
+          rvLegB = t;
+        }
+        // Keep natural curve order (short -> long) unless flipped
+        if (tenorNum(rvLegA) > tenorNum(rvLegB)) {
+          const tmp = rvLegA; rvLegA = rvLegB; rvLegB = tmp;
+        }
+        rvFlipped = false;
+      } else if (rvMode === "fly") {
+        if (rvFlyLegs.includes(t)) return;
+        rvFlyLegs = [...rvFlyLegs.slice(1), t].sort((a, b) => tenorNum(a) - tenorNum(b));
+      }
+      rvSelectedScreenerId = null;
+      renderRvPicker();
+      renderRvAnalysis();
+      return;
+    }
+    const xt = e.target.closest("button[data-xt]");
+    if (xt) {
+      rvXType = xt.dataset.xt;
+      rvFlipped = false;
+      renderRvPicker();
+      renderRvAnalysis();
+      return;
+    }
+    const xten = e.target.closest("button[data-xten]");
+    if (xten) {
+      rvXTenor = xten.dataset.xten;
+      rvSelectedScreenerId = null;
+      renderRvPicker();
+      renderRvAnalysis();
+    }
+  });
+
+  $("#rvFlipBtn").addEventListener("click", () => {
+    rvFlipped = !rvFlipped;
+    renderRvAnalysis();
+  });
+
+  $("#rvMaToggle").addEventListener("click", (e) => {
+    rvShowMA = !rvShowMA;
+    e.currentTarget.classList.toggle("active", rvShowMA);
+    renderRvAnalysis();
+  });
+
+  $("#rvFilterStrip").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-cat]");
+    if (!b) return;
+    $$("#rvFilterStrip button").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    rvCatFilter = b.dataset.cat;
+    renderRvScreener();
+  });
+
+  $("#rvScreener thead").addEventListener("click", (e) => {
     const th = e.target.closest("th.sort");
     if (!th) return;
-    const col = th.dataset.sort;
-    if (sortCol === col) sortDir *= -1;
-    else { sortCol = col; sortDir = -1; }
-    renderSignals();
+    const c = th.dataset.sort;
+    if (rvSortCol === c) rvSortDir *= -1;
+    else { rvSortCol = c; rvSortDir = c === "hl" ? 1 : -1; }
+    renderRvScreener();
   });
 
-  $("#sigTable tbody").addEventListener("click", (e) => {
-    const tr = e.target.closest("tr[data-id]");
+  $("#rvScreener tbody").addEventListener("click", (e) => {
+    const tr = e.target.closest("tr[data-spid]");
     if (!tr) return;
-    selectedSpread = tr.dataset.id;
-    renderSignals();
+    const sp = RV_UNIVERSE.find((x) => x.id === tr.dataset.spid);
+    if (sp) loadSpreadIntoWorkbench(sp);
   });
 
-  $("#zSnap").addEventListener("click", (e) => {
-    const row = e.target.closest(".zrow[data-id]");
-    if (!row) return;
-    selectedSpread = row.dataset.id;
-    renderSignals();
-  });
-
-  $("#matCurve").addEventListener("change", renderPairMatrix);
-  $("#matMetric").addEventListener("change", renderPairMatrix);
-
-  $("#pairMatrix").addEventListener("click", (e) => {
+  // Correlations Controls
+  $("#corrMatrix").addEventListener("click", (e) => {
     const td = e.target.closest("td.cell");
     if (!td) return;
-    $("#leg1").value = td.dataset.r;
-    $("#wt1").value = 1;
-    $("#leg2").value = td.dataset.c;
-    $("#wt2").value = -1;
-    $("#leg3").value = "";
-    $("#wt3").value = 0;
-    renderLabAndBacktest();
+    corrY = td.dataset.y;
+    corrX = td.dataset.x;
+    renderCorrelations();
   });
 
-  for (const id of ["#leg1", "#wt1", "#leg2", "#wt2", "#leg3", "#wt3"]) {
-    $(id).addEventListener("change", renderLabAndBacktest);
-  }
+  $("#corrSelA").addEventListener("change", (e) => { corrY = e.target.value; renderCorrelations(); });
+  $("#corrSelB").addEventListener("change", (e) => { corrX = e.target.value; renderCorrelations(); });
 
-  $("#btRunBtn").addEventListener("click", renderLabAndBacktest);
-
-  $("#saveSpreadBtn").addEventListener("click", () => {
-    const { legs, label } = activeBuilderSeries();
-    if (!legs.length) return;
-    let saved = [];
-    try { saved = JSON.parse(localStorage.getItem(LS_SAVED) || "[]"); } catch {}
-    if (!saved.find((x) => x.label === label)) {
-      saved.push({ label, legs });
-      try { localStorage.setItem(LS_SAVED, JSON.stringify(saved)); } catch {}
-      renderSavedSelect();
-    }
-  });
-
-  $("#savedSpreads").addEventListener("change", (e) => {
-    const idx = parseInt(e.target.value, 10);
-    if (isNaN(idx)) return;
-    let saved = [];
-    try { saved = JSON.parse(localStorage.getItem(LS_SAVED) || "[]"); } catch {}
-    const item = saved[idx];
-    if (!item) return;
-    const [a, b, c] = item.legs;
-    $("#leg1").value = a?.key || ""; $("#wt1").value = a?.w ?? 0;
-    $("#leg2").value = b?.key || ""; $("#wt2").value = b?.w ?? 0;
-    $("#leg3").value = c?.key || ""; $("#wt3").value = c?.w ?? 0;
-    renderLabAndBacktest();
-  });
-
-  $("#corrHeat").addEventListener("click", (e) => {
-    const td = e.target.closest("td.cell");
-    if (!td) return;
-    $("#corrA").value = td.dataset.a;
-    $("#corrB").value = td.dataset.b;
-    renderRollingCorr();
-  });
-
-  $("#corrA").addEventListener("change", renderRollingCorr);
-  $("#corrB").addEventListener("change", renderRollingCorr);
-
-  $("#newsChips").addEventListener("click", (e) => {
-    const b = e.target.closest("button[data-tag]");
+  // Trade Ideas Filter
+  $("#ideasFilterStrip").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-icat]");
     if (!b) return;
-    newsTag = b.dataset.tag;
-    renderNews();
+    $$("#ideasFilterStrip button").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    ideasCatFilter = b.dataset.icat;
+    renderIdeasView();
   });
 
-  $("#newsSearch").addEventListener("input", (e) => {
-    newsQuery = e.target.value;
-    renderNews();
-  });
-
-  $("#newsMoreBtn").addEventListener("click", () => {
-    newsAll = !newsAll;
-    renderNews();
-  });
-
-  // Desk CSV apply / clear / drag-and-drop
-  $("#csvApplyBtn").addEventListener("click", () => {
-    try {
-      const txt = $("#csvPaste").value;
-      const parsed = parseCSV(txt);
-      try { localStorage.setItem(LS_CSV, txt); } catch {}
-      buildSeries();
-      renderAll();
-      $("#csvMsg").textContent = "Loaded: " + Object.keys(parsed).join(", ");
-    } catch (e) {
-      $("#csvMsg").textContent = e.message;
-    }
-  });
-
-  $("#csvClearBtn").addEventListener("click", () => {
-    try { localStorage.removeItem(LS_CSV); } catch {}
-    $("#csvPaste").value = "";
-    buildSeries();
-    renderAll();
-    $("#csvMsg").textContent = "Cleared local CSV";
-  });
-
-  const dz = $("#csvDrop");
-  dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag"); });
-  dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
-  dz.addEventListener("drop", (e) => {
-    e.preventDefault();
-    dz.classList.remove("drag");
-    const file = e.dataTransfer?.files?.[0];
-    if (!file) return;
-    file.text().then((t) => {
-      $("#csvPaste").value = t;
-      $("#csvApplyBtn").click();
-    });
-  });
-
-  // Refresh modal & GitHub Actions workflow dispatch
-  const modal = $("#refreshModal");
-  $("#refreshBtn").addEventListener("click", () => {
-    try { $("#ghPatInput").value = localStorage.getItem(LS_PAT) || ""; } catch {}
-    $("#refreshStatus").textContent = "";
+  // Data & Refresh Modal
+  const modal = $("#dataModal");
+  $("#dataBtn").addEventListener("click", () => {
+    try { $("#patInput").value = localStorage.getItem(LS_PAT) || ""; } catch {}
+    $("#refreshMsg").textContent = "";
     modal.classList.add("open");
   });
   $("#modalCloseBtn").addEventListener("click", () => modal.classList.remove("open"));
   modal.addEventListener("click", (e) => { if (e.target === modal) modal.classList.remove("open"); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") modal.classList.remove("open"); });
 
-  $("#reloadJsonBtn").addEventListener("click", async () => {
-    $("#refreshStatus").textContent = "Reloading published data/krw.json…";
+  $("#reloadDataBtn").addEventListener("click", async () => {
+    $("#refreshMsg").textContent = "Reloading…";
     await loadData(true);
-    $("#refreshStatus").textContent = "Reloaded latest published data.";
+    $("#refreshMsg").textContent = "Reloaded latest published JSON.";
   });
 
-  $("#clearPatBtn").addEventListener("click", () => {
+  $("#forgetPatBtn").addEventListener("click", () => {
     try { localStorage.removeItem(LS_PAT); } catch {}
-    $("#ghPatInput").value = "";
-    $("#refreshStatus").textContent = "Cleared saved token from browser.";
+    $("#patInput").value = "";
+    $("#refreshMsg").textContent = "Token cleared.";
   });
 
-  $("#dispatchBtn").addEventListener("click", async () => {
-    const tok = $("#ghPatInput").value.trim();
-    if (!tok) {
-      $("#refreshStatus").textContent = "Paste a fine-grained GitHub PAT with Actions: Read & Write first.";
-      return;
-    }
+  $("#dispatchWorkflowBtn").addEventListener("click", async () => {
+    const tok = $("#patInput").value.trim();
+    if (!tok) { $("#refreshMsg").textContent = "Paste a fine-grained PAT first."; return; }
     try { localStorage.setItem(LS_PAT, tok); } catch {}
-    const st = $("#refreshStatus");
-    st.textContent = "Dispatching Refresh data workflow…";
+    const msg = $("#refreshMsg");
+    msg.textContent = "Dispatching live fetch workflow…";
     try {
-      const headers = {
-        Authorization: `Bearer ${tok}`,
-        Accept: "application/vnd.github+json",
-        "Content-Type": "application/json",
-      };
-      const disp = await fetch(
-        `https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`,
-        { method: "POST", headers, body: JSON.stringify({ ref: "main" }) }
-      );
-      if (!disp.ok) throw new Error(`GitHub API HTTP ${disp.status}`);
-      st.textContent = "Workflow dispatched! Waiting for GitHub Actions to refresh & deploy (~2 min)…";
-      const prevGen = D?.generated;
+      const resp = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tok}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+        body: JSON.stringify({ ref: "main" }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      msg.textContent = "Triggered! Waiting for GitHub Pages deploy (~90s)…";
+      const prev = D?.generated;
       for (let i = 0; i < 36; i++) {
         await new Promise((r) => setTimeout(r, 5000));
         const r = await fetch("data/krw.json?t=" + Date.now());
         if (r.ok) {
           const j = await r.json();
-          if (j.generated && j.generated !== prevGen) {
-            D = j;
-            buildSeries();
-            renderAll();
-            st.textContent = `Live refresh complete! Updated ${new Date(j.generated).toLocaleString()}.`;
+          if (j.generated && j.generated !== prev) {
+            D = j; buildData(); renderAll();
+            msg.textContent = "Live data refreshed!";
             return;
           }
         }
-        st.textContent = `Workflow running & deploying… (${(i + 1) * 5}s)`;
+        msg.textContent = `Refreshing & deploying… (${(i + 1) * 5}s)`;
       }
-      st.textContent = "Workflow is still deploying on GitHub Pages. Click Reload Published Data in a minute.";
+      msg.textContent = "Still deploying — click Reload Published JSON shortly.";
     } catch (e) {
-      st.textContent = `Dispatch failed: ${e.message}`;
+      msg.textContent = `Error: ${e.message}`;
     }
+  });
+
+  $("#csvApplyBtn").addEventListener("click", () => {
+    try {
+      const txt = $("#csvInput").value;
+      const parsed = parseCSV(txt);
+      try { localStorage.setItem(LS_CSV, txt); } catch {}
+      buildData();
+      renderAll();
+      $("#csvStatus").textContent = "Loaded: " + Object.keys(parsed).join(", ");
+    } catch (e) {
+      $("#csvStatus").textContent = e.message;
+    }
+  });
+
+  $("#csvClearBtn").addEventListener("click", () => {
+    try { localStorage.removeItem(LS_CSV); } catch {}
+    $("#csvInput").value = "";
+    buildData();
+    renderAll();
+    $("#csvStatus").textContent = "Cleared local CSV.";
   });
 
   // Boot

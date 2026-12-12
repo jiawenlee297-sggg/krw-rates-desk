@@ -1,24 +1,25 @@
-# KRW Rates Desk
+# KRW Rates. — Trading Desk Dashboard
 
-Live KRW rates trading desk dashboard deployed on **GitHub Pages**, automatically refreshed via GitHub Actions.
+Clean, institutional broadsheet dashboard for KRW rates trading — deployed on **GitHub Pages** and wired to live public interdealer & benchmark feeds via GitHub Actions.
 
 **Live URL:** https://jiawenlee297-sggg.github.io/krw-rates-desk/
 
-## Live Data Pipeline (`scripts/fetch_data.py`)
+## Live Data Feeds (`scripts/fetch_data.py`)
 
-Runs on weekdays at **07:30 and 17:30 SGT** (08:30 and 18:30 KST), on code pushes to `main`, and on demand via the **Refresh** button or GitHub Actions tab.
+Refreshed automatically on weekdays at **07:30 & 17:30 SGT** (08:30 & 18:30 KST), on pushes to `main`, and on demand:
 
-- **KTB Benchmark Curve (`KTB1Y`–`KTB30Y`) & `CD91`**: Naver Finance / Refinitiv & KOFIA (no API key required), or Bank of Korea ECOS if an optional `ECOS_API_KEY` repository secret is configured.
-- **US Treasury Par Curve (`UST3M`–`UST30Y`)**: U.S. Treasury daily par yield curve CSV.
-- **USD Funding (`SOFR`, `SOFR30`, `SOFR90`)**: Federal Reserve Bank of New York API.
-- **FX & Macro (`USDKRW`, `KOSPI`, `DXY`)**: Yahoo Finance.
-- **KTB Futures Proxies (`KTBF3Y`, `KTBF10Y`)**: Yield-implied 5% coupon notional bond prices from cash KTB yields.
-- **Korea Macro & Rates Wire**: Google News RSS filtered for BOK, KTB/Bonds, FX, and Korea macro.
-- **Optional Desk Swaps (`IRS` / `CCS`)**: Paste or drag-and-drop CSV directly in the browser (stored in `localStorage` only) or commit `data/manual/irs_ccs.csv`.
+- **KTB Yield Curve (`1Y–30Y`)**: Naver Finance / Refinitiv (3-year daily history; optional `ECOS_API_KEY` upgrades to BOK KOFIA closing yields).
+- **KRW IRS Curve**: SMBS (Seoul Money Brokerage Services) public XML for 3-year daily `IRS 1Y, 3Y, 5Y` + BlueGamma public daily closes for `IRS 2Y, 4Y, 7Y, 10Y, 15Y`.
+- **KRW CCS / CRS Curve**: SMBS public XML for 3-year daily `CCS 1Y, 3Y, 5Y`.
+- **Money Market & Credit**: SMBS / KOFIA 3-year daily `CD 91D`, `CP 91D`, `MSB 1Y`, `MSB 2Y`, `Corp 3Y AA-`.
+- **USD Benchmarks**: U.S. Treasury par curve (`UST 3M–30Y`) and NY Fed `SOFR` (O/N, 30D, 90D).
+- **FX, Equities & Futures**: Yahoo Finance (`KOSPI`, `USDKRW`, `DXY`) + yield-implied `KTBF 3Y` & `KTBF 10Y` proxies.
+- **Top Korea Stories**: Google News RSS (`BOK`, `Bonds`, `FX`, `Macro`).
 
-## Features
+## Desk Views
 
-- **Yield Curves & Levels**: KTB shifts (Today / 1W / 1M / 3M), KTB vs UST overlay, and KTB − UST spread curve.
-- **Relative Value Signals**: Z-score ranking, ±1/±2 SD spread charts, 20D historical reversion rates, and desk trade ideas.
-- **Spread Lab & Backtester**: Interactive curve pair matrix, 2/3-leg custom spread/fly builder, and rolling z-score mean-reversion backtester with equity curve.
-- **Cross-Asset Correlation**: Daily change heatmap + interactive 60-day rolling correlation chart.
+1. **Desk Brief**: Auto-synthesized market thesis, KOSPI/USDKRW/rates pulse strip, top Korea stories wire, unified KTB/IRS/CCS/Bond-Swap/Asset-Swap curve plate, and top 3 executable trade ideas.
+2. **Curves**: Full KTB, IRS, CCS, Money Market, and US Treasury curve comparator (`Today / 1W / 1M / 3M` shifts & `KTB − UST` spread curve).
+3. **Spreads & RV**: Click-any-two-tenors spread picker, 3-click butterfly builder, and Inter-Asset RV (`Bond-Swap IRS−KTB`, `Asset-Swap KTB−CCS`, `Swap Basis IRS−CCS`, `KTB−UST`, `Carry vs CD 91D`) with customisable lookback, Z-score, mean, ±1 SD, ±2 SD, OU half-life, 14D RSI, and 20D MA.
+4. **Correlations**: Cross-asset daily-change heatmap (`KOSPI`, `USDKRW`, `KTBF 3Y/10Y`, `KTB`, `IRS`, `CCS`, `UST`, `SOFR`, `DXY`), rolling 60D correlation, and OLS hedge beta scatter plot.
+5. **Trade Ideas**: Multi-factor executable trade tickets with Entry, Target/Exit, Stop-Loss, R:R, walk-forward backtest check, and concise point-form reasoning.

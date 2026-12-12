@@ -1,15 +1,20 @@
-"""Fetch live public KRW rates, US Treasury, SOFR, FX/equity, and Korea macro news into data/krw.json.
+"""Fetch live public KRW rates, IRS, CCS (CRS), CD91, US Treasury, SOFR, FX/equities, and Korea macro news.
 
-Sources (all free, no API key required):
-  - Naver Finance (Refinitiv): KTB 1Y, 2Y, 3Y, 5Y, 10Y, 20Y, 30Y daily yields
+All primary feeds are free and require no API keys:
+  - Naver Finance (Refinitiv): KTB 1Y, 2Y, 3Y, 5Y, 10Y, 20Y, 30Y daily yields (3Y history)
+  - SMBS (Seoul Money Brokerage Services) public XML:
+      * KRW IRS 1Y, 3Y, 5Y daily mids (3Y history)
+      * KRW CCS/CRS 1Y, 3Y, 5Y daily mids (3Y history)
+      * CD 91D, CP 91D, MSB 1Y, MSB 2Y, Corp 3Y AA- (3Y history)
+  - BlueGamma public daily closes: KRW IRS 2Y, 4Y, 7Y, 10Y, 15Y (merged with prior history)
   - US Treasury: Daily Par Yield Curve (3M, 1Y, 2Y, 3Y, 5Y, 10Y, 20Y, 30Y)
-  - NY Fed: SOFR overnight and 30D/90D averages
-  - Yahoo Finance: USDKRW, KOSPI, DXY (plus UST10 fallback)
-  - Google News RSS: Korea FX, BOK, KTB/Bonds, Macro headlines
+  - NY Fed: SOFR overnight and 30D/90D compounded averages
+  - Yahoo Finance: USDKRW, KOSPI, DXY
+  - Google News RSS: Korea BOK, KTB/Bonds, FX, Macro headlines
 
 Optional enhancements:
-  - ECOS_API_KEY env var / GitHub secret: Bank of Korea ECOS (KOFIA KTB curve, CD 91D, Call rate)
-  - data/manual/irs_ccs.csv: desk-supplied KRW IRS and CCS history
+  - ECOS_API_KEY secret: Bank of Korea ECOS (KOFIA official closing yields + CD91 + Call O/N)
+  - data/manual/irs_ccs.csv: desk-supplied full-curve IRS/CCS history
 """
 import csv
 import datetime as dt
@@ -38,6 +43,17 @@ TODAY = dt.date.today()
 START = TODAY - dt.timedelta(days=int(os.environ.get("HISTORY_DAYS", "1100")))
 log = []
 series = {}
+prev_series = {}
+
+
+def load_previous():
+    global prev_series
+    if os.path.exists(OUT):
+        try:
+            with open(OUT) as f:
+                prev_series = json.load(f).get("series", {})
+        except Exception:
+            prev_series = {}
 
 
 def note(src, ok, msg):
@@ -45,14 +61,18 @@ def note(src, ok, msg):
     print(("OK  " if ok else "ERR ") + src + ": " + str(msg)[:400], flush=True)
 
 
-def put(key, label, unit, source, kind, pts):
+def put(key, label, unit, source, kind, pts, merge_prev=False, min_pts=5):
     cleaned = {}
     start_iso = START.isoformat()
+    if merge_prev and key in prev_series:
+        for d, v in prev_series[key].get("data", []):
+            if d and v is not None and d >= start_iso:
+                cleaned[d] = float(v)
     for d, v in pts:
         if d and v is not None and d >= start_iso:
             cleaned[d] = float(v)
     ordered = sorted(cleaned.items())
-    if len(ordered) < 5:
+    if len(ordered) < min_pts:
         raise ValueError(f"only {len(ordered)} points")
     series[key] = {
         "label": label,
@@ -73,11 +93,138 @@ def attempt(name, fn):
 
 
 def num(x):
-    x = (x or "").strip().replace(",", "")
+    x = (x or "").strip().replace(",", "").replace("%", "")
     try:
         return float(x)
     except ValueError:
         return None
+
+
+def norm_smbs_date(s):
+    s = (s or "").strip()
+    m = re.match(r"^(\d{4})[./-](\d{2})[./-](\d{2})$", s)
+    if m:
+        return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+    m2 = re.match(r"^(\d{2})[./-](\d{2})[./-](\d{2})$", s)
+    if m2:
+        yy = int(m2.group(1))
+        century = 2000 if yy < 80 else 1900
+        return f"{century + yy}-{m2.group(2)}-{m2.group(3)}"
+    return None
+
+
+# ---------------------------------------------------------------- SMBS Public XML (IRS, CCS/CRS, CD91, MSB, Corp)
+def parse_smbs_multiseries_xml(url, prefix, source_label):
+    r = requests.get(url, headers=UA, timeout=30)
+    r.raise_for_status()
+    txt = r.text
+    cats = [norm_smbs_date(m) for m in re.findall(r"<category[^>]*label=['\"]([^'\"]+)['\"]", txt)]
+    datasets = re.findall(r"<dataset\s+[^>]*seriesName=['\"]([^'\"]+)['\"][^>]*>([\s\S]*?)</dataset>", txt)
+    if not cats or not datasets:
+        raise ValueError(f"unexpected SMBS XML ({len(cats)} cats, {len(datasets)} datasets)")
+    for sname, body in datasets:
+        m_ten = re.match(r"^(\d+Y)", sname.strip(), re.I)
+        if not m_ten:
+            continue
+        tenor = m_ten.group(1).upper()
+        vals = re.findall(r"<set[^>]*value=['\"]([^'\"]*)['\"]", body)
+        pts = []
+        for d, vs in zip(cats, vals):
+            v = num(vs)
+            if d and v is not None and v != 0:
+                pts.append((d, v))
+        key = f"{prefix}{tenor}"
+        attempt(
+            f"smbs {key}",
+            lambda key=key, tenor=tenor, pts=pts: put(
+                key, f"{prefix} {tenor}", "%", source_label, "live", pts
+            ),
+        )
+
+
+def smbs_xml_all():
+    span = f"{START:%Y-%m-%d}_{TODAY:%Y-%m-%d}"
+    attempt(
+        "smbs IRS_xml",
+        lambda: parse_smbs_multiseries_xml(
+            f"http://www.smbs.biz/Exchange/IRS_xml.jsp?arr_value={span}",
+            "IRS",
+            "SMBS (Seoul Money Brokerage, KRW IRS Mid)",
+        ),
+    )
+    attempt(
+        "smbs CRS_xml",
+        lambda: parse_smbs_multiseries_xml(
+            f"http://www.smbs.biz/Exchange/CRS_xml.jsp?arr_value={span}",
+            "CCS",
+            "SMBS (Seoul Money Brokerage, KRW CRS/CCS Mid)",
+        ),
+    )
+
+    bond_targets = [
+        ("cd", "CD91", "CD 91D"),
+        ("cp", "CP91", "CP 91D"),
+        ("t1y", "MSB1Y", "MSB 1Y"),
+        ("t2y", "MSB2Y", "MSB 2Y"),
+        ("c3y", "CORP3Y", "Corp 3Y AA-"),
+    ]
+    for code, key, label in bond_targets:
+        def fetch_one(code=code, key=key, label=label):
+            u = f"http://www.smbs.biz/Bond/BondMajor_xml.jsp?arr_value={span}_{code}"
+            r = requests.get(u, headers=UA, timeout=30)
+            r.raise_for_status()
+            pts = []
+            for tag in re.findall(r"<set\s+[^>]+>", r.text):
+                ml = re.search(r"label=['\"]([^'\"]+)['\"]", tag)
+                mv = re.search(r"value=['\"]([^'\"]+)['\"]", tag)
+                if ml and mv:
+                    d = norm_smbs_date(ml.group(1))
+                    v = num(mv.group(1))
+                    if d and v is not None and v > 0:
+                        pts.append((d, v))
+            put(key, label, "%", f"SMBS / KOFIA ({code})", "live", pts)
+
+        attempt(f"smbs {key}", fetch_one)
+
+
+# ---------------------------------------------------------------- BlueGamma KRW IRS (2Y, 4Y, 7Y, 10Y, 15Y)
+def bluegamma_irs():
+    tenors = [(2, "IRS2Y"), (4, "IRS4Y"), (7, "IRS7Y"), (10, "IRS10Y"), (15, "IRS15Y")]
+    months = {
+        "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
+        "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12,
+    }
+    for yr, key in tenors:
+        if key in series:
+            continue
+        def fetch_bg(yr=yr, key=key):
+            url = f"https://www.bluegamma.io/swap-rates/krw-swap-rates/{yr}-year-krw-swap-rate"
+            r = requests.get(url, headers=UA, timeout=20)
+            r.raise_for_status()
+            txt = r.text
+            pts = []
+            # Parse table rows like "04 Dec 2026" ... "3.75%"
+            for m in re.finditer(
+                r"(\d{2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(20\d{2})[^%]{0,180}?(\d+\.\d{2,4})%",
+                txt,
+            ):
+                dd, mon, yyyy, rate = m.groups()
+                d = f"{yyyy}-{months[mon]:02d}-{dd}"
+                v = float(rate)
+                if 0.5 <= v <= 12.0:
+                    pts.append((d, v))
+            put(
+                key,
+                f"IRS {yr}Y",
+                "%",
+                "BlueGamma (KRW 91D CD Swap Close)",
+                "live",
+                pts,
+                merge_prev=True,
+                min_pts=2,
+            )
+
+        attempt(f"bluegamma {key}", fetch_bg)
 
 
 # ---------------------------------------------------------------- Yahoo Finance
@@ -171,7 +318,7 @@ def nyfed():
     rows = r.json()["refRates"]
     put(
         "SOFR",
-        "SOFR (overnight)",
+        "SOFR O/N",
         "%",
         "NY Fed (SOFR)",
         "live",
@@ -181,8 +328,8 @@ def nyfed():
     r2.raise_for_status()
     rows2 = r2.json()["refRates"]
     for fld, key, lab in [
-        ("average30day", "SOFR30", "SOFR 30D avg"),
-        ("average90day", "SOFR90", "SOFR 90D avg"),
+        ("average30day", "SOFR30", "SOFR 30D Avg"),
+        ("average90day", "SOFR90", "SOFR 90D Avg"),
     ]:
         attempt(
             f"nyfed {key}",
@@ -214,7 +361,7 @@ ECOS_NAMES = {
 def ecos():
     key = os.environ.get("ECOS_API_KEY", "").strip()
     if not key:
-        raise RuntimeError("no ECOS_API_KEY secret set (optional; KTB curve falls back to Naver)")
+        raise RuntimeError("no ECOS_API_KEY secret set (optional; KTB/CD91 load from Naver & SMBS)")
     base = "https://ecos.bok.or.kr/api"
     items = requests.get(f"{base}/StatisticItemList/{key}/json/kr/1/200/817Y002", timeout=60).json()
     if "StatisticItemList" not in items:
@@ -240,7 +387,7 @@ def ecos():
         attempt(f"ecos {k}", one)
 
 
-# ---------------------------------------------------------------- Naver Finance (no key)
+# ---------------------------------------------------------------- Naver Finance (KTB curve, no key)
 NAVER_BONDS = {
     "KTB1Y": ("KR1YT=RR", "KTB 1Y"),
     "KTB2Y": ("KR2YT=RR", "KTB 2Y"),
@@ -275,30 +422,6 @@ def naver_bond(code, pages=40):
     return pts
 
 
-def naver_cd91(pages=40):
-    """Fetch CD 91D from Naver Finance marketIndex (IRR_CD91) without an API key."""
-    pts = []
-    for p in range(1, pages + 1):
-        r = requests.get(
-            "https://m.stock.naver.com/front-api/marketIndex/prices",
-            params={"category": "bond", "reutersCode": "IRR_CD91", "page": p, "pageSize": 60},
-            headers=UA,
-            timeout=20,
-        )
-        r.raise_for_status()
-        rows = r.json().get("result") or []
-        if not rows:
-            break
-        for row in rows:
-            d = str(row.get("localTradedAt", ""))[:10]
-            v = num(str(row.get("closePrice", "")))
-            if d and v is not None:
-                pts.append((d, v))
-        if pts and pts[-1][0] < START.isoformat():
-            break
-    return pts
-
-
 def naver_all():
     for k, (code, label) in NAVER_BONDS.items():
         if k in series:
@@ -308,11 +431,6 @@ def naver_all():
             lambda k=k, code=code, label=label: put(
                 k, label, "%", f"Naver Finance ({code}, Refinitiv)", "live", naver_bond(code)
             ),
-        )
-    if "CD91" not in series:
-        attempt(
-            "naver IRR_CD91",
-            lambda: put("CD91", "CD 91D", "%", "Naver Finance (IRR_CD91, KOFIA)", "live", naver_cd91()),
         )
 
 
@@ -342,10 +460,10 @@ def futures_proxy():
         )
 
 
-# ---------------------------------------------------------------- Manual IRS / CCS CSV
+# ---------------------------------------------------------------- Optional Manual IRS / CCS CSV
 def manual():
     if not os.path.exists(MANUAL):
-        raise RuntimeError("no data/manual/irs_ccs.csv (optional; paste CSV in UI)")
+        raise RuntimeError("no data/manual/irs_ccs.csv (optional; SMBS live IRS/CCS already loaded)")
     with open(MANUAL, newline="") as f:
         rows = list(csv.DictReader(f))
     if not rows:
@@ -362,6 +480,7 @@ def manual():
                 "Desk CSV (data/manual/irs_ccs.csv)",
                 "manual",
                 pts,
+                merge_prev=True,
             ),
         )
 
@@ -422,11 +541,14 @@ def news():
 
 
 if __name__ == "__main__":
+    load_previous()
     yahoo_all()
     attempt("treasury", treasury)
     attempt("nyfed", nyfed)
     attempt("ecos", ecos)
     naver_all()
+    smbs_xml_all()
+    bluegamma_irs()
     futures_proxy()
     attempt("manual", manual)
     out = {

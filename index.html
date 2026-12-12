@@ -3,137 +3,279 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>KRW Rates Desk — Live KTB Curve, Relative Value &amp; Macro Wire</title>
-  <meta name="description" content="Institutional KRW rates trading desk dashboard: live KTB yield curve, UST cross-market spreads, z-score relative value signals, spread lab, mean-reversion backtester, correlations, and Korea macro news.">
+  <title>KRW Rates. — Desk Monitor, Curves, Relative Value &amp; Trade Ideas</title>
+  <meta name="description" content="Concise institutional KRW rates trading desk dashboard: top Korea macro stories, KOSPI, USDKRW, live KTB, IRS, and CCS curves, interactive two-tenor spread analytics, bond-swap and asset-swap RV, cross-asset correlations, and executable trade ideas.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="desk-header">
-    <div class="wrap desk-header-bar">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true"></div>
-        <div>
-          <h1>KRW Rates Desk</h1>
-          <p class="brand-sub">
-            <span class="status-dot" id="statusDot"></span>
-            <span id="asof">Loading live market data…</span>
-          </p>
-        </div>
+
+  <!-- Sticky Frosted Broadsheet Masthead -->
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <div class="mast-brand">
+        <a href="#brief" class="wordmark" data-nav="brief">KRW Rates<span class="dot">.</span></a>
+        <span class="dateline">
+          <span class="live-pip" id="livePip"></span>
+          <span id="asof">Loading live feeds…</span>
+        </span>
       </div>
 
-      <div class="controls">
-        <div class="seg" id="lbSeg" role="group" aria-label="Lookback window">
-          <button type="button" data-lb="21">1M</button>
-          <button type="button" data-lb="63">3M</button>
-          <button type="button" data-lb="126">6M</button>
-          <button type="button" data-lb="252" class="active">1Y</button>
-          <button type="button" data-lb="504">2Y</button>
-          <button type="button" data-lb="0">All</button>
-          <button type="button" data-lb="custom">Custom</button>
-        </div>
-        <div class="date-range" id="customRange">
-          <input type="date" id="dateFrom" aria-label="From date">
-          <span style="color:#7c8997">–</span>
-          <input type="date" id="dateTo" aria-label="To date">
-        </div>
-        <button class="btn" id="themeBtn" type="button" title="Toggle light/dark theme">Light</button>
-        <button class="btn primary" id="refreshBtn" type="button">Refresh</button>
+      <nav class="mast-nav" id="mainNav" aria-label="Desk views">
+        <button class="tab-btn active" type="button" data-view="brief">Desk Brief</button>
+        <button class="tab-btn" type="button" data-view="curves">Curves</button>
+        <button class="tab-btn" type="button" data-view="rv">Spreads &amp; RV</button>
+        <button class="tab-btn" type="button" data-view="corr">Correlations</button>
+        <button class="tab-btn" type="button" data-view="ideas">Trade Ideas</button>
+      </nav>
+
+      <div class="mast-tools">
+        <button class="tool-btn" id="themeBtn" type="button" title="Toggle light / dark theme">◐ Dark</button>
+        <button class="tool-btn accent" id="dataBtn" type="button">Data &amp; Refresh</button>
       </div>
     </div>
   </header>
 
-  <nav class="desk-nav" aria-label="Dashboard sections">
-    <div class="wrap">
-      <a href="#curves">Curves &amp; Levels</a>
-      <a href="#signals">RV Signals</a>
-      <a href="#lab">Spread Lab &amp; Backtest</a>
-      <a href="#corr">Correlations</a>
-      <a href="#news">Macro Wire</a>
-      <a href="#data">Data &amp; Desk CSV</a>
+  <!-- Global Lookback & Compact Live Tape -->
+  <div class="subbar">
+    <div class="wrap subbar-inner">
+      <div class="lb-group">
+        <span class="eyebrow mute">Lookback</span>
+        <div class="pill-strip" id="lbStrip" role="group" aria-label="Lookback period">
+          <button class="pill" type="button" data-lb="21">1M</button>
+          <button class="pill" type="button" data-lb="63">3M</button>
+          <button class="pill" type="button" data-lb="126">6M</button>
+          <button class="pill active" type="button" data-lb="252">1Y</button>
+          <button class="pill" type="button" data-lb="504">2Y</button>
+          <button class="pill" type="button" data-lb="0">All</button>
+          <button class="pill" type="button" data-lb="custom">Custom</button>
+        </div>
+        <div class="custom-dates" id="customDates">
+          <input type="date" id="dateFrom" aria-label="Lookback start date">
+          <span style="color:var(--mute)">–</span>
+          <input type="date" id="dateTo" aria-label="Lookback end date">
+        </div>
+      </div>
+
+      <div class="tape-inline" id="topTape" aria-label="Live market tape"></div>
     </div>
-  </nav>
+  </div>
 
   <main class="wrap">
-    <div class="kpi-strip" id="kpiStrip" aria-label="Key market metrics"></div>
-    <div class="notices" id="notices"></div>
 
-    <!-- Curves & Market Levels -->
-    <section id="curves">
-      <div class="sec-head">
+    <!-- ==================== VIEW 1: DESK BRIEF (CONCISE MORNING SCAN) ==================== -->
+    <section class="view active" id="view-brief">
+      <div class="hero-grid">
+        <!-- Left Column: Thesis + KOSPI/USDKRW/Key Rates + Top Stories -->
         <div>
-          <h2>Yield Curves &amp; Market Levels</h2>
-          <p class="sec-sub">Live KTB benchmark curve (Naver/Refinitiv or BOK ECOS), US Treasury par curve, SOFR, FX, and equities.</p>
+          <div class="eyebrow" id="briefEyebrow">SEOUL RATES DESK · MORNING BRIEF</div>
+          <h1 class="thesis-h1" id="thesisHeadline">Loading KRW rates market summary…</h1>
+          <p class="lede" id="thesisLede">Synthesizing live KTB, IRS, CCS, US Treasury, FX, and KOSPI moves.</p>
+
+          <!-- Compact 4-Column Macro Pulse Strip -->
+          <div class="kpi-bar" id="macroPulse"></div>
+
+          <!-- Top Korea Stories -->
+          <div class="sec-header" style="margin-bottom:8px">
+            <div>
+              <div class="eyebrow">TOP STORIES</div>
+            </div>
+            <div class="pill-strip" id="briefNewsFilter"></div>
+          </div>
+          <ul class="wire-list" id="briefWire"></ul>
+          <div style="margin-top:10px">
+            <button class="tool-btn" id="wireMoreBtn" type="button" hidden>More stories</button>
+          </div>
         </div>
-        <div class="seg" id="curveModeSeg" role="group" aria-label="KTB curve view mode">
-          <button type="button" data-mode="ktb" class="active">KTB Shifts</button>
-          <button type="button" data-mode="vs_ust">KTB vs UST</button>
-          <button type="button" data-mode="spread">KTB − UST (bp)</button>
+
+        <!-- Right Column: Plate 01 — Benchmark Curves Snapshot (KTB, IRS, CCS, Bond-Swap, ASW) -->
+        <div class="plate">
+          <div class="plate-head">
+            <div class="plate-label">
+              <span class="plate-num">Plate 01</span>
+              <h2 class="plate-title">KRW Term Structure — KTB, IRS &amp; CCS</h2>
+            </div>
+            <div class="pill-strip" id="briefCurveToggle">
+              <button class="pill outline active" type="button" data-cview="curves">KTB · IRS · CCS</button>
+              <button class="pill outline" type="button" data-cview="ust">+ UST Overlay</button>
+              <button class="pill outline" type="button" data-cview="shifts">KTB 1W/1M Shift</button>
+            </div>
+          </div>
+
+          <div class="chart" id="briefCurveChart"></div>
+          <div class="legend" id="briefCurveLeg"></div>
+
+          <div class="scroll" style="margin-top:14px">
+            <table class="tufte" id="briefCurveTable">
+              <thead>
+                <tr>
+                  <th>Tenor</th>
+                  <th>KTB (%)</th>
+                  <th>IRS (%)</th>
+                  <th>CCS (%)</th>
+                  <th>IRS−KTB (bp)</th>
+                  <th>KTB−CCS (bp)</th>
+                  <th>KTB−UST (bp)</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:11.5px;color:var(--mute)">
+            <span>Click any tenor row to inspect spreads in Spreads &amp; RV.</span>
+            <button class="tool-btn" type="button" data-jump="curves">Full curve ladder →</button>
+          </div>
         </div>
       </div>
 
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-head">
-            <h3 id="ktbCurveTitle">KTB Yield Curve (%)</h3>
-            <span class="sec-sub" id="ktbCurveMeta" style="margin:0"></span>
+      <!-- Below the Fold on Brief: Top 3 Executable Trade Ideas -->
+      <div class="sec-rule">
+        <div class="sec-header">
+          <div>
+            <div class="eyebrow">PLATE 02 · ACTIONABLE SETUPS</div>
+            <h2 class="sec-title">Top Executable Trade Ideas</h2>
+            <p class="sec-note">Ranked by statistical stretch (Z-score &amp; OU half-life), technical turning signals (14D RSI / 5D velocity), macro alignment, and walk-forward backtest.</p>
           </div>
-          <div class="chart" id="ktbCurveChart"></div>
-          <div class="legend" id="ktbCurveLeg"></div>
+          <button class="tool-btn" type="button" data-jump="ideas">All trade ideas →</button>
         </div>
-        <div class="card">
-          <div class="card-head">
-            <h3>KRW IRS &amp; CCS Curves (%)</h3>
-            <span class="sec-sub" style="margin:0">Auto-populates from Desk CSV</span>
-          </div>
-          <div class="chart" id="swapCurveChart"></div>
-          <div class="legend" id="swapCurveLeg"></div>
-        </div>
-      </div>
-
-      <div style="margin-top:14px">
-        <div class="tiles" id="tiles"></div>
+        <div class="grid-3" id="briefIdeas"></div>
       </div>
     </section>
 
-    <!-- Relative Value Signals -->
-    <section id="signals">
-      <div class="sec-head">
+    <!-- ==================== VIEW 2: CURVES (KTB, IRS, CCS, MONEY MARKET, USD) ==================== -->
+    <section class="view" id="view-curves">
+      <div class="sec-header">
         <div>
-          <h2 id="rvHeadline">Relative Value Signals</h2>
-          <p class="sec-sub">Spreads scored against their rolling window mean and standard deviation. Click any row or bar to inspect.</p>
+          <div class="eyebrow">TERM STRUCTURE</div>
+          <h2 class="sec-title">KTB, KRW IRS, CCS &amp; US Treasury Curves</h2>
+          <p class="sec-note">Live closing yields from Naver/Refinitiv (KTB), SMBS Interdealer Broker (IRS, CCS, CD 91D, MSB), BlueGamma (IRS long tenors), and U.S. Treasury / NY Fed.</p>
+        </div>
+        <div class="pill-strip" id="fullCurveSel">
+          <button class="pill outline active" type="button" data-fc="all">KRW Overlay (KTB/IRS/CCS)</button>
+          <button class="pill outline" type="button" data-fc="ktb">KTB Historical Shifts</button>
+          <button class="pill outline" type="button" data-fc="irs">IRS Historical Shifts</button>
+          <button class="pill outline" type="button" data-fc="ccs">CCS Historical Shifts</button>
+          <button class="pill outline" type="button" data-fc="krus">KTB − UST Spread Curve</button>
         </div>
       </div>
 
-      <div class="grid-hero">
-        <div class="card">
-          <div class="card-head">
-            <h3 id="spreadTitle">Spread</h3>
-            <span class="sec-sub mono" id="spreadMeta" style="margin:0"></span>
+      <div class="plate" style="margin-bottom:22px">
+        <div class="plate-head">
+          <div class="plate-label">
+            <span class="plate-num">Chart</span>
+            <h3 class="plate-title" id="fullCurveTitle">KRW Sovereign &amp; Swap Curves (%)</h3>
           </div>
-          <div class="chart" id="spreadChart"></div>
-          <div class="legend">
-            <span style="--c:var(--blue)">Spread (bp)</span>
-            <span style="--c:var(--mute)">Mean</span>
-            <span class="band">±1 SD</span>
-            <span style="--c:var(--accent)">±2 SD</span>
+          <span class="sec-note mono" id="fullCurveMeta"></span>
+        </div>
+        <div class="chart" id="fullCurveChart"></div>
+        <div class="legend" id="fullCurveLeg"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="plate scroll">
+          <div class="plate-head">
+            <div class="plate-label">
+              <span class="plate-num">Table A</span>
+              <h3 class="plate-title">KRW Sovereign, IRS &amp; CCS Ladder</h3>
+            </div>
+            <span class="sec-note">Yield (%) · 1D / 1W in bp</span>
           </div>
-          <div id="ideaBox"></div>
+          <table class="tufte" id="krwLadder">
+            <thead>
+              <tr><th>Instrument</th><th>Last</th><th>1D (bp)</th><th>1W (bp)</th><th>1M (bp)</th><th>As Of</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
         </div>
 
-        <div class="card">
-          <div class="card-head">
-            <h3>Z-Score Snapshot</h3>
-            <span class="sec-sub" style="margin:0">Right = wide · Left = tight</span>
+        <div class="plate scroll">
+          <div class="plate-head">
+            <div class="plate-label">
+              <span class="plate-num">Table B</span>
+              <h3 class="plate-title">Money Market, Credit &amp; USD Benchmarks</h3>
+            </div>
+            <span class="sec-note">CD 91D, MSB, Corp, UST, SOFR</span>
           </div>
-          <div id="zSnap"></div>
+          <table class="tufte" id="mmUsdLadder">
+            <thead>
+              <tr><th>Instrument</th><th>Last</th><th>1D (bp)</th><th>1W (bp)</th><th>1M (bp)</th><th>As Of</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: SPREADS & RELATIVE VALUE ==================== -->
+    <section class="view" id="view-rv">
+      <div class="sec-header">
+        <div>
+          <div class="eyebrow">CUSTOMISABLE RELATIVE VALUE</div>
+          <h2 class="sec-title">Interactive Tenor &amp; Inter-Asset Spreads</h2>
+          <p class="sec-note">Click any two tenors (or switch to Inter-Asset / Butterfly mode) to inspect live spread level, Z-score, mean, ±1 SD, ±2 SD, half-life, and technical regime over your chosen lookback.</p>
+        </div>
+        <div class="pill-strip" id="rvModeStrip">
+          <button class="pill outline active" type="button" data-rvmode="tenor">Tenor Spread (2-Click)</button>
+          <button class="pill outline" type="button" data-rvmode="fly">Butterfly (3-Click)</button>
+          <button class="pill outline" type="button" data-rvmode="xasset">Inter-Asset Spread</button>
         </div>
       </div>
 
-      <div class="card scroll" style="margin-top:14px">
-        <table id="sigTable">
+      <!-- Interactive Click-to-Build Picker Bar -->
+      <div class="picker-bar" id="rvPickerBar">
+        <!-- Populated dynamically based on mode -->
+      </div>
+
+      <!-- Main Spread Analytical Plate -->
+      <div class="plate" style="margin-bottom:22px">
+        <div class="plate-head">
+          <div class="plate-label">
+            <span class="plate-num" id="rvActiveType">TENOR SPREAD</span>
+            <h3 class="plate-title" id="rvActiveTitle">KTB 3s10s (10Y − 3Y)</h3>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <button class="pill outline" id="rvFlipBtn" type="button" title="Reverse spread direction">⇄ Flip</button>
+            <button class="pill outline" id="rvMaToggle" type="button">20D MA</button>
+            <span class="sec-note mono" id="rvWindowTag"></span>
+          </div>
+        </div>
+
+        <!-- 6-Cell Tufte Stat Ribbon -->
+        <div class="stat-ribbon" id="rvStatRibbon"></div>
+
+        <!-- Spread Chart with Mean, ±1SD, ±2SD -->
+        <div class="chart" id="rvChart"></div>
+        <div class="legend" id="rvLegend">
+          <span style="--c:var(--blue)">Spread (bp)</span>
+          <span style="--c:var(--mute)">Mean</span>
+          <span class="band">±1 SD Band</span>
+          <span class="dashed" style="--c:var(--red)">±2 SD Band</span>
+        </div>
+
+        <!-- Technical & Desk Readout Strip -->
+        <div id="rvTechStrip" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--rule);font-size:13px;color:var(--ink-2)"></div>
+      </div>
+
+      <!-- Screener Table: Tenor Spreads + Inter-Asset (Bond-Swap, Asset-Swap, Basis, Cross-Mkt, Carry) -->
+      <div class="sec-header" style="margin-bottom:10px">
+        <div>
+          <div class="eyebrow">RELATIVE VALUE SCREENER</div>
+          <h3 class="sec-title" style="font-size:17px">All Curve, Bond-Swap, Asset-Swap &amp; Cross-Market Spreads</h3>
+        </div>
+        <div class="pill-strip" id="rvFilterStrip">
+          <button class="pill outline active" type="button" data-cat="All">All</button>
+          <button class="pill outline" type="button" data-cat="Curve">Curve &amp; Fly</button>
+          <button class="pill outline" type="button" data-cat="Bond-Swap">Bond-Swap (IRS−KTB)</button>
+          <button class="pill outline" type="button" data-cat="Asset-Swap">Asset-Swap (KTB−CCS)</button>
+          <button class="pill outline" type="button" data-cat="Basis">Swap Basis (IRS−CCS)</button>
+          <button class="pill outline" type="button" data-cat="Cross-Mkt">KTB−UST &amp; Carry</button>
+        </div>
+      </div>
+
+      <div class="plate scroll">
+        <table class="tufte" id="rvScreener">
           <thead>
             <tr>
               <th>Spread</th>
@@ -141,214 +283,149 @@
               <th class="sort" data-sort="d1">1D</th>
               <th class="sort" data-sort="d5">1W</th>
               <th>Mean</th>
-              <th>SD</th>
+              <th>1 SD</th>
+              <th>2 SD</th>
               <th class="sort" data-sort="z">Z-Score</th>
               <th>Gauge</th>
               <th class="sort" data-sort="pct">Pctile</th>
-              <th>20D Rev*</th>
+              <th class="sort" data-sort="hl">Half-Life</th>
               <th>Signal</th>
             </tr>
           </thead>
           <tbody></tbody>
         </table>
-        <p class="sec-sub" style="margin-top:10px">*20D Rev: historical share of ±2 SD breaches in the selected window that reverted inside ±1 SD within 20 trading days.</p>
       </div>
     </section>
 
-    <!-- Spread Lab & Mean-Reversion Backtester -->
-    <section id="lab">
-      <div class="sec-head">
+    <!-- ==================== VIEW 4: CORRELATIONS & HEDGE BETAS ==================== -->
+    <section class="view" id="view-corr">
+      <div class="sec-header">
         <div>
-          <h2>Spread Lab &amp; Mean-Reversion Backtester</h2>
-          <p class="sec-sub">Explore every tenor pair in the curve matrix, construct custom spreads/flies, and backtest rolling z-score reversion rules.</p>
-        </div>
-        <div class="form-row" style="margin:0">
-          <select id="matCurve" aria-label="Matrix curve">
-            <option value="KTB">KTB Curve</option>
-            <option value="UST">UST Curve</option>
-            <option value="IRS">IRS Curve</option>
-            <option value="CCS">CCS Curve</option>
-          </select>
-          <select id="matMetric" aria-label="Matrix metric">
-            <option value="z">Color by Z-Score</option>
-            <option value="lvl">Level (bp)</option>
-            <option value="pct">Percentile (%)</option>
-            <option value="d5">1W Change (bp)</option>
-          </select>
+          <div class="eyebrow">CROSS-ASSET LINKAGE</div>
+          <h2 class="sec-title">Correlations &amp; Hedge Betas</h2>
+          <p class="sec-note">Daily changes over the selected lookback (bp for yields/swaps; % returns for KOSPI, USDKRW, DXY, and KTBF proxies). Click any cell to inspect rolling correlation and linear hedge beta.</p>
         </div>
       </div>
 
-      <div class="grid-2">
-        <div class="card scroll">
-          <div class="card-head">
-            <h3>Curve Pair Matrix (Row − Col)</h3>
-            <span class="sec-sub" style="margin:0">Click any cell to load into builder &amp; backtest</span>
-          </div>
-          <table class="matrix" id="pairMatrix"></table>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <h3>Custom Spread / Fly Builder</h3>
-            <div class="form-row" style="margin:0">
-              <button class="btn" id="saveSpreadBtn" type="button">Save</button>
-              <select id="savedSpreads" aria-label="Saved spreads"><option value="">Saved spreads…</option></select>
+      <div class="grid-5-7">
+        <div class="plate scroll">
+          <div class="plate-head">
+            <div class="plate-label">
+              <span class="plate-num">Matrix</span>
+              <h3 class="plate-title">Daily Change Correlation</h3>
             </div>
+            <span class="sec-note mono" id="corrWindowMeta"></span>
           </div>
-          <div class="form-row">
-            <label class="field">Leg 1<select id="leg1"></select></label>
-            <label class="field">Wt<input type="number" id="wt1" value="1" step="0.5" style="width:62px"></label>
-            <label class="field">Leg 2<select id="leg2"></select></label>
-            <label class="field">Wt<input type="number" id="wt2" value="-1" step="0.5" style="width:62px"></label>
-            <label class="field">Leg 3 (opt)<select id="leg3"></select></label>
-            <label class="field">Wt<input type="number" id="wt3" value="0" step="0.5" style="width:62px"></label>
-          </div>
-          <div class="chart" id="labChart"></div>
-          <div class="sec-sub mono" id="labMeta" style="margin-top:6px"></div>
+          <table class="heat" id="corrMatrix"></table>
         </div>
-      </div>
 
-      <div class="card" style="margin-top:14px">
-        <div class="card-head">
-          <h3 id="btTitle">Rolling Z-Score Mean-Reversion Backtest</h3>
-          <span class="sec-sub" style="margin:0">Trades the active Spread Lab series (short when Z ≥ +Entry, long when Z ≤ −Entry)</span>
-        </div>
-        <div class="form-row">
-          <label class="field">Roll Win (d)<input type="number" id="btWin" value="60" min="20" max="252" style="width:82px"></label>
-          <label class="field">Entry Z<input type="number" id="btEntry" value="2.0" step="0.25" min="0.5" max="4" style="width:76px"></label>
-          <label class="field">Exit Z<input type="number" id="btExit" value="0.5" step="0.25" min="0" max="2" style="width:76px"></label>
-          <label class="field">Stop Z<input type="number" id="btStop" value="3.5" step="0.25" min="1.5" max="6" style="width:76px"></label>
-          <label class="field">Max Hold (d)<input type="number" id="btMaxHold" value="30" min="5" max="120" style="width:84px"></label>
-          <label class="field">Cost (bp RT)<input type="number" id="btCost" value="1.0" step="0.5" min="0" max="10" style="width:84px"></label>
-          <button class="btn" id="btRunBtn" type="button" style="align-self:flex-end">Run Backtest</button>
-        </div>
-        <div class="bt-stats" id="btStats"></div>
-        <div class="chart" id="btChart"></div>
-      </div>
-    </section>
-
-    <!-- Cross-Asset Correlation -->
-    <section id="corr">
-      <div class="sec-head">
-        <div>
-          <h2>Cross-Asset Correlation</h2>
-          <p class="sec-sub">Daily change correlations over the active lookback (bp changes for yields, % returns for FX, equities, and futures). Click any cell to plot rolling 60D correlation.</p>
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <div class="card scroll">
-          <table class="heat" id="corrHeat"></table>
-        </div>
-        <div class="card">
-          <div class="card-head">
-            <h3>Rolling 60-Day Correlation</h3>
-            <div class="form-row" style="margin:0">
-              <select id="corrA" aria-label="Series A"></select>
-              <span style="color:var(--mute)">vs</span>
-              <select id="corrB" aria-label="Series B"></select>
+        <div style="display:flex;flex-direction:column;gap:18px">
+          <div class="plate">
+            <div class="plate-head">
+              <div class="plate-label">
+                <span class="plate-num">Regime</span>
+                <h3 class="plate-title" id="rollTitle">Rolling 60-Day Correlation</h3>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px">
+                <select class="clean-sel" id="corrSelA" aria-label="Asset Y (Dependent)"></select>
+                <span style="color:var(--mute);font-size:12px">vs</span>
+                <select class="clean-sel" id="corrSelB" aria-label="Asset X (Driver)"></select>
+              </div>
             </div>
+            <div class="chart" id="rollChart"></div>
           </div>
-          <div class="chart" id="rollCorrChart"></div>
+
+          <div class="plate">
+            <div class="plate-head">
+              <div class="plate-label">
+                <span class="plate-num">Hedge Beta</span>
+                <h3 class="plate-title" id="betaTitle">Daily Sensitivity Scatter</h3>
+              </div>
+              <span class="sec-note mono" id="betaStats"></span>
+            </div>
+            <div class="chart" id="scatterChart"></div>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- Korea Macro & Rates Wire -->
-    <section id="news">
-      <div class="sec-head">
+    <!-- ==================== VIEW 5: EXECUTABLE TRADE IDEAS ==================== -->
+    <section class="view" id="view-ideas">
+      <div class="sec-header">
         <div>
-          <h2>Korea Macro &amp; Rates Wire</h2>
-          <p class="sec-sub">Recent BOK, KTB, FX, and macro headlines from the last 7 days.</p>
+          <div class="eyebrow">TRADE GENERATION ENGINE</div>
+          <h2 class="sec-title">Executable KRW Rates Trade Ideas</h2>
+          <p class="sec-note">Systematic + macro/technical trade tickets with entry, target (exit), stop-loss, DV01-neutral execution legs, walk-forward backtest check, and concise point-form thesis.</p>
         </div>
-        <div class="form-row" style="margin:0">
-          <div class="chips" id="newsChips"></div>
-          <input type="search" id="newsSearch" placeholder="Filter headlines…" style="width:190px">
+        <div class="pill-strip" id="ideasFilterStrip">
+          <button class="pill outline active" type="button" data-icat="All">All Setups</button>
+          <button class="pill outline" type="button" data-icat="Curve">Curve &amp; Flies</button>
+          <button class="pill outline" type="button" data-icat="Swap">Bond-Swap / ASW / Basis</button>
+          <button class="pill outline" type="button" data-icat="Macro">KTB−UST &amp; Carry</button>
         </div>
       </div>
-      <div class="news-grid" id="newsList"></div>
-      <div style="margin-top:12px">
-        <button class="btn" id="newsMoreBtn" type="button" hidden></button>
-      </div>
+
+      <div class="grid-2" id="ideasGrid"></div>
     </section>
 
-    <!-- Data Sources & Desk CSV Loader -->
-    <section id="data">
-      <div class="sec-head">
-        <div>
-          <h2>Data Sources &amp; Desk CSV Loader</h2>
-          <p class="sec-sub">Live pipeline status, provenance, and optional browser-local CSV import for IRS/CCS/CD91.</p>
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <div class="card scroll">
-          <div class="card-head">
-            <h3>Series Provenance</h3>
-            <span class="sec-sub" id="srcSummary" style="margin:0"></span>
-          </div>
-          <table id="srcTable">
-            <thead>
-              <tr><th>Series</th><th>Status</th><th>Last Date</th><th>Points</th><th style="text-align:left">Source</th></tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <h3>Load Desk IRS / CCS / CD91 CSV (Browser-Local)</h3>
-          </div>
-          <p class="sec-sub" style="margin-bottom:10px">
-            Free public APIs do not publish KRW IRS or CCS curves. Paste or drop a Bloomberg/broker CSV below (stored in this browser's <code>localStorage</code> only).
-            Header: <code>date,IRS1Y,IRS2Y,IRS3Y,IRS5Y,IRS10Y,CCS1Y,CCS2Y,CCS3Y,CCS5Y,CCS10Y,CD91</code>
-          </p>
-          <div class="dropzone" id="csvDrop">
-            <textarea id="csvPaste" placeholder="date,IRS2Y,IRS5Y,IRS10Y,CCS2Y,CCS5Y,CCS10Y&#10;2026-12-10,2.71,2.84,2.95,2.10,2.20,2.35"></textarea>
-          </div>
-          <div class="form-row" style="margin-top:10px;margin-bottom:0">
-            <button class="btn primary" id="csvApplyBtn" type="button">Apply CSV</button>
-            <button class="btn" id="csvClearBtn" type="button">Clear Local CSV</button>
-            <span class="sec-sub" id="csvMsg" style="margin:0"></span>
-          </div>
-
-          <details style="margin-top:16px">
-            <summary style="cursor:pointer;font-weight:600;font-size:13px">Latest Fetcher Run Log</summary>
-            <pre id="fetchLog" class="mono" style="margin:8px 0 0;padding:10px;background:var(--panel-alt);border:1px solid var(--line);border-radius:6px;font-size:11.5px;max-height:220px;overflow:auto;white-space:pre-wrap"></pre>
-          </details>
-        </div>
-      </div>
-    </section>
   </main>
 
-  <footer class="wrap">
-    KRW Rates Desk · Live end-of-day public market data refreshed via GitHub Actions (weekdays 07:30 &amp; 17:30 SGT and on demand). Statistical relative-value signals are informational and do not constitute investment advice.
+  <footer class="wrap desk-foot">
+    <div><strong>KRW Rates.</strong> · Live EOD public data: Naver/Refinitiv (KTB), SMBS Interdealer (IRS, CCS/CRS, CD 91D, MSB), BlueGamma (long IRS), U.S. Treasury, NY Fed (SOFR), Yahoo Finance (KOSPI, USDKRW, DXY), Google News.</div>
+    <div>Auto-refreshed weekdays 07:30 &amp; 17:30 SGT · Research &amp; screening tool only, not investment advice.</div>
   </footer>
 
-  <!-- Refresh / GitHub Actions Dispatch Modal -->
-  <div class="modal-backdrop" id="refreshModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-    <div class="modal">
-      <div class="card-head">
-        <h3 id="modalTitle">Refresh Market Data</h3>
-        <button class="btn" id="modalCloseBtn" type="button" style="height:28px;padding:0 10px">Close</button>
+  <!-- Data Provenance, Desk CSV Import & Live Workflow Refresh Modal -->
+  <div class="modal-bg" id="dataModal" role="dialog" aria-modal="true" aria-labelledby="dataModalTitle">
+    <div class="modal-box">
+      <div class="plate-head" style="margin-bottom:14px">
+        <div class="plate-label">
+          <span class="plate-num">Pipeline</span>
+          <h3 class="plate-title" id="dataModalTitle">Live Data Sources, Refresh &amp; Desk CSV</h3>
+        </div>
+        <button class="tool-btn" id="modalCloseBtn" type="button">Close</button>
       </div>
-      <p class="sec-sub" style="margin-bottom:12px">
-        Reload the latest published <code>data/krw.json</code>, or trigger a fresh GitHub Actions fetch + GitHub Pages deploy directly from this page.
-      </p>
-      <div class="form-row">
-        <button class="btn" id="reloadJsonBtn" type="button">Reload Published Data</button>
-        <a class="btn" href="https://github.com/jiawenlee297-sggg/krw-rates-desk/actions/workflows/refresh.yml" target="_blank" rel="noopener" style="text-decoration:none">Open Actions Tab</a>
+
+      <!-- Refresh Controls -->
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px">
+        <button class="tool-btn accent" id="reloadDataBtn" type="button">Reload Published JSON</button>
+        <a class="tool-btn" href="https://github.com/jiawenlee297-sggg/krw-rates-desk/actions/workflows/refresh.yml" target="_blank" rel="noopener" style="text-decoration:none">GitHub Actions Tab ↗</a>
+        <span class="sec-note mono" id="refreshMsg" style="margin:0"></span>
       </div>
-      <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
-      <label class="field" style="width:100%;margin-bottom:8px">
-        Optional GitHub Fine-Grained PAT (Actions: Read &amp; Write on krw-rates-desk, stored locally)
-        <input type="password" id="ghPatInput" placeholder="github_pat_…" style="width:100%">
-      </label>
-      <div class="form-row" style="margin-bottom:6px">
-        <button class="btn primary" id="dispatchBtn" type="button">Trigger Live Fetch Workflow</button>
-        <button class="btn" id="clearPatBtn" type="button">Forget Token</button>
+
+      <div class="plate" style="margin-bottom:16px">
+        <div class="eyebrow mute" style="margin-bottom:6px">On-Demand GitHub Actions Trigger (Optional Fine-Grained PAT)</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input type="password" id="patInput" placeholder="github_pat_… (Actions: Read &amp; Write, stored in browser only)" style="flex:1;min-width:220px">
+          <button class="tool-btn accent" id="dispatchWorkflowBtn" type="button">Run Live Fetch Now</button>
+          <button class="tool-btn" id="forgetPatBtn" type="button">Forget Token</button>
+        </div>
       </div>
-      <div id="refreshStatus" class="sec-sub mono" style="margin-top:8px"></div>
+
+      <!-- Desk CSV Override -->
+      <details style="margin-bottom:16px">
+        <summary style="cursor:pointer;font-weight:600;font-size:13px;padding:6px 0">Optional: Paste Desk CSV to Supplement / Override Long-End IRS &amp; CCS History</summary>
+        <p class="sec-note" style="margin:6px 0 8px">
+          Live SMBS XML provides 3-year history for IRS/CCS 1Y, 3Y, 5Y and CD 91D. Paste any Bloomberg/broker CSV (e.g. <code>date,IRS2Y,IRS10Y,CCS2Y,CCS10Y</code>) to extend long-end history locally in this browser.
+        </p>
+        <textarea id="csvInput" placeholder="date,IRS2Y,IRS10Y,CCS2Y,CCS10Y&#10;2026-12-11,3.59,3.53,3.335,2.75"></textarea>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+          <button class="tool-btn accent" id="csvApplyBtn" type="button">Apply CSV</button>
+          <button class="tool-btn" id="csvClearBtn" type="button">Clear Local CSV</button>
+          <span class="sec-note" id="csvStatus"></span>
+        </div>
+      </details>
+
+      <!-- Live Feed Table -->
+      <div class="eyebrow mute" style="margin-bottom:8px" id="srcSummary">Active Feeds</div>
+      <div class="scroll" style="max-height:280px;overflow-y:auto">
+        <table class="tufte" id="srcTable">
+          <thead>
+            <tr><th>Series</th><th>Kind</th><th>Last Date</th><th>Pts</th><th style="text-align:left">Source</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </div>
   </div>
 
