@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KRW Rates Desk — Live KTB Curve, Relative Value &amp; Macro Wire</title>
+  <meta name="description" content="Institutional KRW rates trading desk dashboard: live KTB yield curve, UST cross-market spreads, z-score relative value signals, spread lab, mean-reversion backtester, correlations, and Korea macro news.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="desk-header">
+    <div class="wrap desk-header-bar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div>
+          <h1>KRW Rates Desk</h1>
+          <p class="brand-sub">
+            <span class="status-dot" id="statusDot"></span>
+            <span id="asof">Loading live market data…</span>
+          </p>
+        </div>
+      </div>
+
+      <div class="controls">
+        <div class="seg" id="lbSeg" role="group" aria-label="Lookback window">
+          <button type="button" data-lb="21">1M</button>
+          <button type="button" data-lb="63">3M</button>
+          <button type="button" data-lb="126">6M</button>
+          <button type="button" data-lb="252" class="active">1Y</button>
+          <button type="button" data-lb="504">2Y</button>
+          <button type="button" data-lb="0">All</button>
+          <button type="button" data-lb="custom">Custom</button>
+        </div>
+        <div class="date-range" id="customRange">
+          <input type="date" id="dateFrom" aria-label="From date">
+          <span style="color:#7c8997">–</span>
+          <input type="date" id="dateTo" aria-label="To date">
+        </div>
+        <button class="btn" id="themeBtn" type="button" title="Toggle light/dark theme">Light</button>
+        <button class="btn primary" id="refreshBtn" type="button">Refresh</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="desk-nav" aria-label="Dashboard sections">
+    <div class="wrap">
+      <a href="#curves">Curves &amp; Levels</a>
+      <a href="#signals">RV Signals</a>
+      <a href="#lab">Spread Lab &amp; Backtest</a>
+      <a href="#corr">Correlations</a>
+      <a href="#news">Macro Wire</a>
+      <a href="#data">Data &amp; Desk CSV</a>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <div class="kpi-strip" id="kpiStrip" aria-label="Key market metrics"></div>
+    <div class="notices" id="notices"></div>
+
+    <!-- Curves & Market Levels -->
+    <section id="curves">
+      <div class="sec-head">
+        <div>
+          <h2>Yield Curves &amp; Market Levels</h2>
+          <p class="sec-sub">Live KTB benchmark curve (Naver/Refinitiv or BOK ECOS), US Treasury par curve, SOFR, FX, and equities.</p>
+        </div>
+        <div class="seg" id="curveModeSeg" role="group" aria-label="KTB curve view mode">
+          <button type="button" data-mode="ktb" class="active">KTB Shifts</button>
+          <button type="button" data-mode="vs_ust">KTB vs UST</button>
+          <button type="button" data-mode="spread">KTB − UST (bp)</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h3 id="ktbCurveTitle">KTB Yield Curve (%)</h3>
+            <span class="sec-sub" id="ktbCurveMeta" style="margin:0"></span>
+          </div>
+          <div class="chart" id="ktbCurveChart"></div>
+          <div class="legend" id="ktbCurveLeg"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3>KRW IRS &amp; CCS Curves (%)</h3>
+            <span class="sec-sub" style="margin:0">Auto-populates from Desk CSV</span>
+          </div>
+          <div class="chart" id="swapCurveChart"></div>
+          <div class="legend" id="swapCurveLeg"></div>
+        </div>
+      </div>
+
+      <div style="margin-top:14px">
+        <div class="tiles" id="tiles"></div>
+      </div>
+    </section>
+
+    <!-- Relative Value Signals -->
+    <section id="signals">
+      <div class="sec-head">
+        <div>
+          <h2 id="rvHeadline">Relative Value Signals</h2>
+          <p class="sec-sub">Spreads scored against their rolling window mean and standard deviation. Click any row or bar to inspect.</p>
+        </div>
+      </div>
+
+      <div class="grid-hero">
+        <div class="card">
+          <div class="card-head">
+            <h3 id="spreadTitle">Spread</h3>
+            <span class="sec-sub mono" id="spreadMeta" style="margin:0"></span>
+          </div>
+          <div class="chart" id="spreadChart"></div>
+          <div class="legend">
+            <span style="--c:var(--blue)">Spread (bp)</span>
+            <span style="--c:var(--mute)">Mean</span>
+            <span class="band">±1 SD</span>
+            <span style="--c:var(--accent)">±2 SD</span>
+          </div>
+          <div id="ideaBox"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Z-Score Snapshot</h3>
+            <span class="sec-sub" style="margin:0">Right = wide · Left = tight</span>
+          </div>
+          <div id="zSnap"></div>
+        </div>
+      </div>
+
+      <div class="card scroll" style="margin-top:14px">
+        <table id="sigTable">
+          <thead>
+            <tr>
+              <th>Spread</th>
+              <th class="sort" data-sort="last">Last (bp)</th>
+              <th class="sort" data-sort="d1">1D</th>
+              <th class="sort" data-sort="d5">1W</th>
+              <th>Mean</th>
+              <th>SD</th>
+              <th class="sort" data-sort="z">Z-Score</th>
+              <th>Gauge</th>
+              <th class="sort" data-sort="pct">Pctile</th>
+              <th>20D Rev*</th>
+              <th>Signal</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p class="sec-sub" style="margin-top:10px">*20D Rev: historical share of ±2 SD breaches in the selected window that reverted inside ±1 SD within 20 trading days.</p>
+      </div>
+    </section>
+
+    <!-- Spread Lab & Mean-Reversion Backtester -->
+    <section id="lab">
+      <div class="sec-head">
+        <div>
+          <h2>Spread Lab &amp; Mean-Reversion Backtester</h2>
+          <p class="sec-sub">Explore every tenor pair in the curve matrix, construct custom spreads/flies, and backtest rolling z-score reversion rules.</p>
+        </div>
+        <div class="form-row" style="margin:0">
+          <select id="matCurve" aria-label="Matrix curve">
+            <option value="KTB">KTB Curve</option>
+            <option value="UST">UST Curve</option>
+            <option value="IRS">IRS Curve</option>
+            <option value="CCS">CCS Curve</option>
+          </select>
+          <select id="matMetric" aria-label="Matrix metric">
+            <option value="z">Color by Z-Score</option>
+            <option value="lvl">Level (bp)</option>
+            <option value="pct">Percentile (%)</option>
+            <option value="d5">1W Change (bp)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card scroll">
+          <div class="card-head">
+            <h3>Curve Pair Matrix (Row − Col)</h3>
+            <span class="sec-sub" style="margin:0">Click any cell to load into builder &amp; backtest</span>
+          </div>
+          <table class="matrix" id="pairMatrix"></table>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Custom Spread / Fly Builder</h3>
+            <div class="form-row" style="margin:0">
+              <button class="btn" id="saveSpreadBtn" type="button">Save</button>
+              <select id="savedSpreads" aria-label="Saved spreads"><option value="">Saved spreads…</option></select>
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="field">Leg 1<select id="leg1"></select></label>
+            <label class="field">Wt<input type="number" id="wt1" value="1" step="0.5" style="width:62px"></label>
+            <label class="field">Leg 2<select id="leg2"></select></label>
+            <label class="field">Wt<input type="number" id="wt2" value="-1" step="0.5" style="width:62px"></label>
+            <label class="field">Leg 3 (opt)<select id="leg3"></select></label>
+            <label class="field">Wt<input type="number" id="wt3" value="0" step="0.5" style="width:62px"></label>
+          </div>
+          <div class="chart" id="labChart"></div>
+          <div class="sec-sub mono" id="labMeta" style="margin-top:6px"></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="card-head">
+          <h3 id="btTitle">Rolling Z-Score Mean-Reversion Backtest</h3>
+          <span class="sec-sub" style="margin:0">Trades the active Spread Lab series (short when Z ≥ +Entry, long when Z ≤ −Entry)</span>
+        </div>
+        <div class="form-row">
+          <label class="field">Roll Win (d)<input type="number" id="btWin" value="60" min="20" max="252" style="width:82px"></label>
+          <label class="field">Entry Z<input type="number" id="btEntry" value="2.0" step="0.25" min="0.5" max="4" style="width:76px"></label>
+          <label class="field">Exit Z<input type="number" id="btExit" value="0.5" step="0.25" min="0" max="2" style="width:76px"></label>
+          <label class="field">Stop Z<input type="number" id="btStop" value="3.5" step="0.25" min="1.5" max="6" style="width:76px"></label>
+          <label class="field">Max Hold (d)<input type="number" id="btMaxHold" value="30" min="5" max="120" style="width:84px"></label>
+          <label class="field">Cost (bp RT)<input type="number" id="btCost" value="1.0" step="0.5" min="0" max="10" style="width:84px"></label>
+          <button class="btn" id="btRunBtn" type="button" style="align-self:flex-end">Run Backtest</button>
+        </div>
+        <div class="bt-stats" id="btStats"></div>
+        <div class="chart" id="btChart"></div>
+      </div>
+    </section>
+
+    <!-- Cross-Asset Correlation -->
+    <section id="corr">
+      <div class="sec-head">
+        <div>
+          <h2>Cross-Asset Correlation</h2>
+          <p class="sec-sub">Daily change correlations over the active lookback (bp changes for yields, % returns for FX, equities, and futures). Click any cell to plot rolling 60D correlation.</p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card scroll">
+          <table class="heat" id="corrHeat"></table>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3>Rolling 60-Day Correlation</h3>
+            <div class="form-row" style="margin:0">
+              <select id="corrA" aria-label="Series A"></select>
+              <span style="color:var(--mute)">vs</span>
+              <select id="corrB" aria-label="Series B"></select>
+            </div>
+          </div>
+          <div class="chart" id="rollCorrChart"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Korea Macro & Rates Wire -->
+    <section id="news">
+      <div class="sec-head">
+        <div>
+          <h2>Korea Macro &amp; Rates Wire</h2>
+          <p class="sec-sub">Recent BOK, KTB, FX, and macro headlines from the last 7 days.</p>
+        </div>
+        <div class="form-row" style="margin:0">
+          <div class="chips" id="newsChips"></div>
+          <input type="search" id="newsSearch" placeholder="Filter headlines…" style="width:190px">
+        </div>
+      </div>
+      <div class="news-grid" id="newsList"></div>
+      <div style="margin-top:12px">
+        <button class="btn" id="newsMoreBtn" type="button" hidden></button>
+      </div>
+    </section>
+
+    <!-- Data Sources & Desk CSV Loader -->
+    <section id="data">
+      <div class="sec-head">
+        <div>
+          <h2>Data Sources &amp; Desk CSV Loader</h2>
+          <p class="sec-sub">Live pipeline status, provenance, and optional browser-local CSV import for IRS/CCS/CD91.</p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card scroll">
+          <div class="card-head">
+            <h3>Series Provenance</h3>
+            <span class="sec-sub" id="srcSummary" style="margin:0"></span>
+          </div>
+          <table id="srcTable">
+            <thead>
+              <tr><th>Series</th><th>Status</th><th>Last Date</th><th>Points</th><th style="text-align:left">Source</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Load Desk IRS / CCS / CD91 CSV (Browser-Local)</h3>
+          </div>
+          <p class="sec-sub" style="margin-bottom:10px">
+            Free public APIs do not publish KRW IRS or CCS curves. Paste or drop a Bloomberg/broker CSV below (stored in this browser's <code>localStorage</code> only).
+            Header: <code>date,IRS1Y,IRS2Y,IRS3Y,IRS5Y,IRS10Y,CCS1Y,CCS2Y,CCS3Y,CCS5Y,CCS10Y,CD91</code>
+          </p>
+          <div class="dropzone" id="csvDrop">
+            <textarea id="csvPaste" placeholder="date,IRS2Y,IRS5Y,IRS10Y,CCS2Y,CCS5Y,CCS10Y&#10;2026-12-10,2.71,2.84,2.95,2.10,2.20,2.35"></textarea>
+          </div>
+          <div class="form-row" style="margin-top:10px;margin-bottom:0">
+            <button class="btn primary" id="csvApplyBtn" type="button">Apply CSV</button>
+            <button class="btn" id="csvClearBtn" type="button">Clear Local CSV</button>
+            <span class="sec-sub" id="csvMsg" style="margin:0"></span>
+          </div>
+
+          <details style="margin-top:16px">
+            <summary style="cursor:pointer;font-weight:600;font-size:13px">Latest Fetcher Run Log</summary>
+            <pre id="fetchLog" class="mono" style="margin:8px 0 0;padding:10px;background:var(--panel-alt);border:1px solid var(--line);border-radius:6px;font-size:11.5px;max-height:220px;overflow:auto;white-space:pre-wrap"></pre>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    KRW Rates Desk · Live end-of-day public market data refreshed via GitHub Actions (weekdays 07:30 &amp; 17:30 SGT and on demand). Statistical relative-value signals are informational and do not constitute investment advice.
+  </footer>
+
+  <!-- Refresh / GitHub Actions Dispatch Modal -->
+  <div class="modal-backdrop" id="refreshModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal">
+      <div class="card-head">
+        <h3 id="modalTitle">Refresh Market Data</h3>
+        <button class="btn" id="modalCloseBtn" type="button" style="height:28px;padding:0 10px">Close</button>
+      </div>
+      <p class="sec-sub" style="margin-bottom:12px">
+        Reload the latest published <code>data/krw.json</code>, or trigger a fresh GitHub Actions fetch + GitHub Pages deploy directly from this page.
+      </p>
+      <div class="form-row">
+        <button class="btn" id="reloadJsonBtn" type="button">Reload Published Data</button>
+        <a class="btn" href="https://github.com/jiawenlee297-sggg/krw-rates-desk/actions/workflows/refresh.yml" target="_blank" rel="noopener" style="text-decoration:none">Open Actions Tab</a>
+      </div>
+      <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+      <label class="field" style="width:100%;margin-bottom:8px">
+        Optional GitHub Fine-Grained PAT (Actions: Read &amp; Write on krw-rates-desk, stored locally)
+        <input type="password" id="ghPatInput" placeholder="github_pat_…" style="width:100%">
+      </label>
+      <div class="form-row" style="margin-bottom:6px">
+        <button class="btn primary" id="dispatchBtn" type="button">Trigger Live Fetch Workflow</button>
+        <button class="btn" id="clearPatBtn" type="button">Forget Token</button>
+      </div>
+      <div id="refreshStatus" class="sec-sub mono" style="margin-top:8px"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
