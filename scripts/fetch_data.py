@@ -232,8 +232,18 @@ def fetch_smbs_full_curve(endpoint, prefix, source_label, trading_dates):
                 time.sleep(0.4 * (i + 1))
         return d, {}
 
+    # Always fetch the latest published table via synchronous GET first so today's date is never missed
+    try:
+        r0 = get_with_retry(url, timeout=20)
+        latest_vals = decode_smbs_table(r0.text)
+        latest_date = target_dates[-1] if target_dates else TODAY.isoformat()
+        for t, v in latest_vals.items():
+            acc[t].append((latest_date, v))
+    except Exception as e:
+        note(f"smbs {prefix} latest GET", False, e)
+
     if to_fetch:
-        with ThreadPoolExecutor(max_workers=8) as ex:
+        with ThreadPoolExecutor(max_workers=3) as ex:
             futs = [ex.submit(fetch_day, d) for d in to_fetch]
             for fut in as_completed(futs):
                 d, vals = fut.result()
