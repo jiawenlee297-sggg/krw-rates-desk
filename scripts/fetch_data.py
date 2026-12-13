@@ -1,12 +1,11 @@
-"""Fetch live public KRW rates, IRS, CCS (CRS), CD91, US Treasury, SOFR, FX/equities, and Korea macro news.
+"""Fetch live public KRW rates, full-curve IRS & CCS (1Y-20Y), CD91, UST, SOFR, FX/equities, and Korea news.
 
 All primary feeds are free and require no API keys:
   - Naver Finance (Refinitiv): KTB 1Y, 2Y, 3Y, 5Y, 10Y, 20Y, 30Y daily yields (3Y history)
-  - SMBS (Seoul Money Brokerage Services) public XML:
-      * KRW IRS 1Y, 3Y, 5Y daily mids (3Y history)
-      * KRW CCS/CRS 1Y, 3Y, 5Y daily mids (3Y history)
-      * CD 91D, CP 91D, MSB 1Y, MSB 2Y, Corp 3Y AA- (3Y history)
-  - BlueGamma public daily closes: KRW IRS 2Y, 4Y, 7Y, 10Y, 15Y (merged with prior history)
+  - SMBS (Seoul Money Brokerage Services):
+      * Public XML: 3Y daily history for IRS 1Y/3Y/5Y, CCS/CRS 1Y/3Y/5Y, CD91, CP91, MSB1Y/2Y, Corp 3Y AA-
+      * Public daily curve pages: Full 10-tenor IRS & CCS/CRS curves (1Y, 2Y, 3Y, 4Y, 5Y, 7Y, 10Y, 12Y, 15Y, 20Y),
+        incrementally backfilled across the last 260 Korean business days (~1Y) and merged with prior runs.
   - US Treasury: Daily Par Yield Curve (3M, 1Y, 2Y, 3Y, 5Y, 10Y, 20Y, 30Y)
   - NY Fed: SOFR overnight and 30D/90D compounded averages
   - Yahoo Finance: USDKRW, KOSPI, DXY
@@ -14,8 +13,9 @@ All primary feeds are free and require no API keys:
 
 Optional enhancements:
   - ECOS_API_KEY secret: Bank of Korea ECOS (KOFIA official closing yields + CD91 + Call O/N)
-  - data/manual/irs_ccs.csv: desk-supplied full-curve IRS/CCS history
+  - data/manual/irs_ccs.csv: desk-supplied IRS/CCS (including 30Y if quoted on your desk)
 """
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
 import datetime as dt
 import email.utils
@@ -41,6 +41,9 @@ UA = {
 }
 TODAY = dt.date.today()
 START = TODAY - dt.timedelta(days=int(os.environ.get("HISTORY_DAYS", "1100")))
+SMBS_CURVE_DAYS = int(os.environ.get("SMBS_CURVE_DAYS", "260"))
+SMBS_TENORS = ["1Y", "2Y", "3Y", "4Y", "5Y", "7Y", "10Y", "12Y", "15Y", "20Y"]
+
 log = []
 series = {}
 prev_series = {}
@@ -65,9 +68,12 @@ def put(key, label, unit, source, kind, pts, merge_prev=False, min_pts=5):
     cleaned = {}
     start_iso = START.isoformat()
     if merge_prev and key in prev_series:
-        for d, v in prev_series[key].get("data", []):
-            if d and v is not None and d >= start_iso:
-                cleaned[d] = float(v)
+        prev_src = prev_series[key].get("source", "")
+        # Only merge history from compatible sources (avoid mixing BlueGamma into SMBS)
+        if not ("BlueGamma" in prev_src and "SMBS" in source):
+            for d, v in prev_series[key].get("data", []):
+                if d and v is not None and d >= start_iso:
+                    cleaned[d] = float(v)
     for d, v in pts:
         if d and v is not None and d >= start_iso:
             cleaned[d] = float(v)
@@ -113,10 +119,22 @@ def norm_smbs_date(s):
     return None
 
 
-# ---------------------------------------------------------------- SMBS Public XML (IRS, CCS/CRS, CD91, MSB, Corp)
+def get_with_retry(url, params=None, headers=None, timeout=30, retries=3):
+    last_err = None
+    for i in range(retries):
+        try:
+            r = requests.get(url, params=params, headers=headers or UA, timeout=timeout)
+            r.raise_for_status()
+            return r
+        except Exception as e:
+            last_err = e
+            time.sleep(0.5 * (i + 1))
+    raise last_err
+
+
+# ---------------------------------------------------------------- SMBS Public XML (IRS 1/3/5Y, CCS 1/3/5Y, CD91, MSB, Corp)
 def parse_smbs_multiseries_xml(url, prefix, source_label):
-    r = requests.get(url, headers=UA, timeout=30)
-    r.raise_for_status()
+    r = get_with_retry(url, timeout=30)
     txt = r.text
     cats = [norm_smbs_date(m) for m in re.findall(r"<category[^>]*label=['\"]([^'\"]+)['\"]", txt)]
     datasets = re.findall(r"<dataset\s+[^>]*seriesName=['\"]([^'\"]+)['\"][^>]*>([\s\S]*?)</dataset>", txt)
@@ -140,26 +158,147 @@ def parse_smbs_multiseries_xml(url, prefix, source_label):
                 key, f"{prefix} {tenor}", "%", source_label, "live", pts
             ),
         )
+    return [c for c in cats if c]
 
 
-def smbs_xml_all():
+def decode_smbs_table(raw_html):
+    def rep(m):
+        s = re.sub(r"%_[A-Za-z]", "%", m.group(1))
+        return urllib.parse.unquote(s)
+
+    dec = re.sub(
+        r"<script[^>]*>\s*d\d*\(\s*['\"]([^'\"]+)['\"]\s*\)\s*;?\s*</script>",
+        rep,
+        raw_html,
+        flags=re.I,
+    )
+    m = re.search(r'<table[^>]*summary="Tenure/Receive/Mid/Pay"[^>]*>([\s\S]*?)</table>', dec, re.I)
+    if not m:
+        return {}
+    rows = []
+    for row in re.findall(r"<tr[^>]*>([\s\S]*?)</tr>", m.group(1), re.I):
+        cells = [
+            re.sub(r"<[^>]+>", "", c).strip()
+            for c in re.findall(r"<t[hd][^>]*>([\s\S]*?)</t[hd]>", row, re.I)
+        ]
+        if cells:
+            rows.append(cells)
+    if len(rows) < 3:
+        return {}
+    hdr = rows[0]
+    mid_row = next((r for r in rows[1:] if r and r[0].lower() == "mid"), None)
+    if not mid_row:
+        return {}
+    out = {}
+    for ten, val in zip(hdr[1:], mid_row[1:]):
+        t = ten.strip().upper()
+        v = num(val)
+        if t in SMBS_TENORS and v is not None and v != 0:
+            out[t] = v
+    return out
+
+
+def fetch_smbs_full_curve(endpoint, prefix, source_label, trading_dates):
+    """Fetch full 10-tenor SMBS curve (1Y..20Y) for dates not yet cached in prev_series."""
+    url = f"http://www.smbs.biz/Eng/Exchange/{endpoint}"
+    # Check which dates already exist in prev_series for the 10Y tenor (from SMBS)
+    ref_key = f"{prefix}10Y"
+    cached_dates = set()
+    if ref_key in prev_series and "SMBS" in prev_series[ref_key].get("source", ""):
+        cached_dates = {d for d, _ in prev_series[ref_key].get("data", [])}
+
+    target_dates = sorted(set(trading_dates))[-SMBS_CURVE_DAYS:]
+    # Always refresh the latest 3 business days + any uncached dates in the last SMBS_CURVE_DAYS
+    recent_cut = set(target_dates[-3:]) if target_dates else set()
+    to_fetch = [d for d in target_dates if d not in cached_dates or d in recent_cut]
+    note(f"smbs {prefix} full-curve", True, f"fetching {len(to_fetch)} of {len(target_dates)} trading days")
+
+    acc = {t: [] for t in SMBS_TENORS}
+
+    def fetch_day(d):
+        y, mo, da = d.split("-")
+        payload = {
+            "StrSch_Year": y, "StrSch_Month": mo, "StrSch_Day": da,
+            "StrSchFull3": f"{y}.{mo}.{da}",
+            "StrSch_sYear": y, "StrSch_sMonth": mo, "StrSch_sDay": da,
+            "StrSch_eYear": y, "StrSch_eMonth": mo, "StrSch_eDay": da,
+        }
+        for i in range(3):
+            try:
+                r = requests.post(url, data=payload, headers=UA, timeout=20)
+                r.raise_for_status()
+                return d, decode_smbs_table(r.text)
+            except Exception:
+                time.sleep(0.4 * (i + 1))
+        return d, {}
+
+    if to_fetch:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            futs = [ex.submit(fetch_day, d) for d in to_fetch]
+            for fut in as_completed(futs):
+                d, vals = fut.result()
+                for t, v in vals.items():
+                    acc[t].append((d, v))
+
+    # Merge into series: for 1Y/3Y/5Y preserve 3Y XML history and patch latest days;
+    # for 2Y/4Y/7Y/10Y/12Y/15Y/20Y merge with prev_series SMBS cache.
+    for t in SMBS_TENORS:
+        key = f"{prefix}{t}"
+        pts = acc[t]
+        if key in series:
+            # Merge any newer points onto the 3Y XML series
+            existing = dict(series[key]["data"])
+            for d, v in pts:
+                existing[d] = v
+            pts_all = sorted(existing.items())
+            series[key]["data"] = [[d, round(float(v), 4)] for d, v in pts_all]
+        else:
+            attempt(
+                f"smbs {key}",
+                lambda key=key, t=t, pts=pts: put(
+                    key, f"{prefix} {t}", "%", source_label, "live", pts, merge_prev=True, min_pts=5
+                ),
+            )
+
+
+def smbs_all():
     span = f"{START:%Y-%m-%d}_{TODAY:%Y-%m-%d}"
-    attempt(
-        "smbs IRS_xml",
-        lambda: parse_smbs_multiseries_xml(
+    irs_dates = []
+    crs_dates = []
+
+    def run_irs_xml():
+        nonlocal irs_dates
+        irs_dates = parse_smbs_multiseries_xml(
             f"http://www.smbs.biz/Exchange/IRS_xml.jsp?arr_value={span}",
             "IRS",
             "SMBS (Seoul Money Brokerage, KRW IRS Mid)",
-        ),
-    )
-    attempt(
-        "smbs CRS_xml",
-        lambda: parse_smbs_multiseries_xml(
+        )
+
+    def run_crs_xml():
+        nonlocal crs_dates
+        crs_dates = parse_smbs_multiseries_xml(
             f"http://www.smbs.biz/Exchange/CRS_xml.jsp?arr_value={span}",
             "CCS",
             "SMBS (Seoul Money Brokerage, KRW CRS/CCS Mid)",
-        ),
-    )
+        )
+
+    attempt("smbs IRS_xml", run_irs_xml)
+    attempt("smbs CRS_xml", run_crs_xml)
+
+    if irs_dates:
+        attempt(
+            "smbs IRS full curve",
+            lambda: fetch_smbs_full_curve(
+                "IRS.jsp", "IRS", "SMBS (Seoul Money Brokerage, KRW IRS Mid)", irs_dates
+            ),
+        )
+    if crs_dates:
+        attempt(
+            "smbs CRS full curve",
+            lambda: fetch_smbs_full_curve(
+                "CRS.jsp", "CCS", "SMBS (Seoul Money Brokerage, KRW CRS/CCS Mid)", crs_dates
+            ),
+        )
 
     bond_targets = [
         ("cd", "CD91", "CD 91D"),
@@ -171,8 +310,7 @@ def smbs_xml_all():
     for code, key, label in bond_targets:
         def fetch_one(code=code, key=key, label=label):
             u = f"http://www.smbs.biz/Bond/BondMajor_xml.jsp?arr_value={span}_{code}"
-            r = requests.get(u, headers=UA, timeout=30)
-            r.raise_for_status()
+            r = get_with_retry(u, timeout=30)
             pts = []
             for tag in re.findall(r"<set\s+[^>]+>", r.text):
                 ml = re.search(r"label=['\"]([^'\"]+)['\"]", tag)
@@ -187,46 +325,6 @@ def smbs_xml_all():
         attempt(f"smbs {key}", fetch_one)
 
 
-# ---------------------------------------------------------------- BlueGamma KRW IRS (2Y, 4Y, 7Y, 10Y, 15Y)
-def bluegamma_irs():
-    tenors = [(2, "IRS2Y"), (4, "IRS4Y"), (7, "IRS7Y"), (10, "IRS10Y"), (15, "IRS15Y")]
-    months = {
-        "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
-        "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12,
-    }
-    for yr, key in tenors:
-        if key in series:
-            continue
-        def fetch_bg(yr=yr, key=key):
-            url = f"https://www.bluegamma.io/swap-rates/krw-swap-rates/{yr}-year-krw-swap-rate"
-            r = requests.get(url, headers=UA, timeout=20)
-            r.raise_for_status()
-            txt = r.text
-            pts = []
-            # Parse table rows like "04 Dec 2026" ... "3.75%"
-            for m in re.finditer(
-                r"(\d{2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(20\d{2})[^%]{0,180}?(\d+\.\d{2,4})%",
-                txt,
-            ):
-                dd, mon, yyyy, rate = m.groups()
-                d = f"{yyyy}-{months[mon]:02d}-{dd}"
-                v = float(rate)
-                if 0.5 <= v <= 12.0:
-                    pts.append((d, v))
-            put(
-                key,
-                f"IRS {yr}Y",
-                "%",
-                "BlueGamma (KRW 91D CD Swap Close)",
-                "live",
-                pts,
-                merge_prev=True,
-                min_pts=2,
-            )
-
-        attempt(f"bluegamma {key}", fetch_bg)
-
-
 # ---------------------------------------------------------------- Yahoo Finance
 def yahoo(symbol):
     url = f"https://query2.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}"
@@ -235,8 +333,7 @@ def yahoo(symbol):
         "period2": int(time.time()),
         "interval": "1d",
     }
-    r = requests.get(url, params=p, headers=UA, timeout=30)
-    r.raise_for_status()
+    r = get_with_retry(url, params=p, timeout=30)
     res = r.json()["chart"]["result"][0]
     ts = res["timestamp"]
     cl = res["indicators"]["quote"][0]["close"]
@@ -266,14 +363,8 @@ def yahoo_all():
 # ---------------------------------------------------------------- US Treasury Par Curve
 def treasury():
     cols = {
-        "3 Mo": "UST3M",
-        "1 Yr": "UST1Y",
-        "2 Yr": "UST2Y",
-        "3 Yr": "UST3Y",
-        "5 Yr": "UST5Y",
-        "10 Yr": "UST10Y",
-        "20 Yr": "UST20Y",
-        "30 Yr": "UST30Y",
+        "3 Mo": "UST3M", "1 Yr": "UST1Y", "2 Yr": "UST2Y", "3 Yr": "UST3Y",
+        "5 Yr": "UST5Y", "7 Yr": "UST7Y", "10 Yr": "UST10Y", "20 Yr": "UST20Y", "30 Yr": "UST30Y",
     }
     acc = {k: [] for k in cols.values()}
     for y in range(START.year, TODAY.year + 1):
@@ -282,8 +373,7 @@ def treasury():
             f"daily-treasury-rates.csv/{y}/all"
             f"?type=daily_treasury_yield_curve&field_tdr_date_value={y}&page&_format=csv"
         )
-        r = requests.get(u, headers=UA, timeout=60)
-        r.raise_for_status()
+        r = get_with_retry(u, timeout=60)
         for row in csv.DictReader(io.StringIO(r.text)):
             parts = (row.get("Date") or "").split("/")
             if len(parts) != 3:
@@ -313,32 +403,17 @@ def treasury():
 def nyfed():
     base = "https://markets.newyorkfed.org/api/rates/secured"
     p = {"startDate": START.isoformat(), "endDate": TODAY.isoformat()}
-    r = requests.get(f"{base}/sofr/search.json", params=p, headers=UA, timeout=60)
-    r.raise_for_status()
-    rows = r.json()["refRates"]
+    rows = get_with_retry(f"{base}/sofr/search.json", params=p, timeout=60).json()["refRates"]
     put(
-        "SOFR",
-        "SOFR O/N",
-        "%",
-        "NY Fed (SOFR)",
-        "live",
+        "SOFR", "SOFR O/N", "%", "NY Fed (SOFR)", "live",
         [(row["effectiveDate"], row["percentRate"]) for row in rows],
     )
-    r2 = requests.get(f"{base}/sofrai/search.json", params=p, headers=UA, timeout=60)
-    r2.raise_for_status()
-    rows2 = r2.json()["refRates"]
-    for fld, key, lab in [
-        ("average30day", "SOFR30", "SOFR 30D Avg"),
-        ("average90day", "SOFR90", "SOFR 90D Avg"),
-    ]:
+    rows2 = get_with_retry(f"{base}/sofrai/search.json", params=p, timeout=60).json()["refRates"]
+    for fld, key, lab in [("average30day", "SOFR30", "SOFR 30D Avg"), ("average90day", "SOFR90", "SOFR 90D Avg")]:
         attempt(
             f"nyfed {key}",
             lambda fld=fld, key=key, lab=lab: put(
-                key,
-                lab,
-                "%",
-                "NY Fed (SOFR averages)",
-                "live",
+                key, lab, "%", "NY Fed (SOFR averages)", "live",
                 [(row["effectiveDate"], row.get(fld)) for row in rows2],
             ),
         )
@@ -346,14 +421,10 @@ def nyfed():
 
 # ---------------------------------------------------------------- Bank of Korea ECOS (optional key)
 ECOS_NAMES = {
-    "KTB1Y": ("국고채(1년)", "KTB 1Y"),
-    "KTB2Y": ("국고채(2년)", "KTB 2Y"),
-    "KTB3Y": ("국고채(3년)", "KTB 3Y"),
-    "KTB5Y": ("국고채(5년)", "KTB 5Y"),
-    "KTB10Y": ("국고채(10년)", "KTB 10Y"),
-    "KTB20Y": ("국고채(20년)", "KTB 20Y"),
-    "KTB30Y": ("국고채(30년)", "KTB 30Y"),
-    "CD91": ("CD(91일)", "CD 91D"),
+    "KTB1Y": ("국고채(1년)", "KTB 1Y"), "KTB2Y": ("국고채(2년)", "KTB 2Y"),
+    "KTB3Y": ("국고채(3년)", "KTB 3Y"), "KTB5Y": ("국고채(5년)", "KTB 5Y"),
+    "KTB10Y": ("국고채(10년)", "KTB 10Y"), "KTB20Y": ("국고채(20년)", "KTB 20Y"),
+    "KTB30Y": ("국고채(30년)", "KTB 30Y"), "CD91": ("CD(91일)", "CD 91D"),
     "CALL": ("콜금리(1일,전체거래)", "Call O/N"),
 }
 
@@ -363,7 +434,7 @@ def ecos():
     if not key:
         raise RuntimeError("no ECOS_API_KEY secret set (optional; KTB/CD91 load from Naver & SMBS)")
     base = "https://ecos.bok.or.kr/api"
-    items = requests.get(f"{base}/StatisticItemList/{key}/json/kr/1/200/817Y002", timeout=60).json()
+    items = get_with_retry(f"{base}/StatisticItemList/{key}/json/kr/1/200/817Y002", timeout=60).json()
     if "StatisticItemList" not in items:
         raise RuntimeError(f"ECOS item list error: {items}")
     codes = {}
@@ -376,11 +447,10 @@ def ecos():
     for k, item in codes.items():
         def one(k=k, item=item):
             url = f"{base}/StatisticSearch/{key}/json/kr/1/5000/817Y002/D/{START:%Y%m%d}/{TODAY:%Y%m%d}/{item}"
-            rows = requests.get(url, timeout=60).json()["StatisticSearch"]["row"]
+            rows = get_with_retry(url, timeout=60).json()["StatisticSearch"]["row"]
             pts = [
                 (f"{r['TIME'][:4]}-{r['TIME'][4:6]}-{r['TIME'][6:]}", float(r["DATA_VALUE"]))
-                for r in rows
-                if r.get("DATA_VALUE") not in (None, "")
+                for r in rows if r.get("DATA_VALUE") not in (None, "")
             ]
             put(k, ECOS_NAMES[k][1], "%", "Bank of Korea ECOS (KOFIA closing yields)", "live", pts)
 
@@ -389,12 +459,9 @@ def ecos():
 
 # ---------------------------------------------------------------- Naver Finance (KTB curve, no key)
 NAVER_BONDS = {
-    "KTB1Y": ("KR1YT=RR", "KTB 1Y"),
-    "KTB2Y": ("KR2YT=RR", "KTB 2Y"),
-    "KTB3Y": ("KR3YT=RR", "KTB 3Y"),
-    "KTB5Y": ("KR5YT=RR", "KTB 5Y"),
-    "KTB10Y": ("KR10YT=RR", "KTB 10Y"),
-    "KTB20Y": ("KR20YT=RR", "KTB 20Y"),
+    "KTB1Y": ("KR1YT=RR", "KTB 1Y"), "KTB2Y": ("KR2YT=RR", "KTB 2Y"),
+    "KTB3Y": ("KR3YT=RR", "KTB 3Y"), "KTB5Y": ("KR5YT=RR", "KTB 5Y"),
+    "KTB10Y": ("KR10YT=RR", "KTB 10Y"), "KTB20Y": ("KR20YT=RR", "KTB 20Y"),
     "KTB30Y": ("KR30YT=RR", "KTB 30Y"),
 }
 
@@ -402,13 +469,11 @@ NAVER_BONDS = {
 def naver_bond(code, pages=40):
     pts = []
     for p in range(1, pages + 1):
-        r = requests.get(
+        r = get_with_retry(
             "https://m.stock.naver.com/front-api/marketIndex/prices",
             params={"category": "bond", "reutersCode": code, "page": p, "pageSize": 60},
-            headers=UA,
             timeout=20,
         )
-        r.raise_for_status()
         rows = r.json().get("result") or []
         if not rows:
             break
@@ -436,25 +501,18 @@ def naver_all():
 
 # ---------------------------------------------------------------- Yield-implied KTB futures proxies
 def futures_proxy():
-    """5% coupon semi-annual notional bond priced off cash KTB3Y / KTB10Y yields."""
     def px(y, n):
         r = y / 200.0
         return sum(2.5 / (1 + r) ** i for i in range(1, 2 * n + 1)) + 100 / (1 + r) ** (2 * n)
 
-    for k, src, n, label in [
-        ("KTBF3Y", "KTB3Y", 3, "KTB 3Y futures"),
-        ("KTBF10Y", "KTB10Y", 10, "KTB 10Y futures"),
-    ]:
+    for k, src, n, label in [("KTBF3Y", "KTB3Y", 3, "KTB 3Y futures"), ("KTBF10Y", "KTB10Y", 10, "KTB 10Y futures")]:
         if k in series or src not in series:
             continue
         attempt(
             f"proxy {k}",
             lambda k=k, src=src, n=n, label=label: put(
-                k,
-                label + " (yield-implied)",
-                "price",
-                f"Proxy: 5% coupon {n}Y notional priced off cash {src}",
-                "proxy",
+                k, label + " (yield-implied)", "price",
+                f"Proxy: 5% coupon {n}Y notional priced off cash {src}", "proxy",
                 [(d, px(v, n)) for d, v in series[src]["data"]],
             ),
         )
@@ -463,7 +521,7 @@ def futures_proxy():
 # ---------------------------------------------------------------- Optional Manual IRS / CCS CSV
 def manual():
     if not os.path.exists(MANUAL):
-        raise RuntimeError("no data/manual/irs_ccs.csv (optional; SMBS live IRS/CCS already loaded)")
+        raise RuntimeError("no data/manual/irs_ccs.csv (optional; SMBS live 1Y-20Y IRS/CCS loaded)")
     with open(MANUAL, newline="") as f:
         rows = list(csv.DictReader(f))
     if not rows:
@@ -474,13 +532,8 @@ def manual():
         attempt(
             f"manual {c}",
             lambda c=c, pts=pts: put(
-                c.upper(),
-                c.upper().replace("IRS", "IRS ").replace("CCS", "CCS "),
-                "%",
-                "Desk CSV (data/manual/irs_ccs.csv)",
-                "manual",
-                pts,
-                merge_prev=True,
+                c.upper(), c.upper().replace("IRS", "IRS ").replace("CCS", "CCS "), "%",
+                "Desk CSV (data/manual/irs_ccs.csv)", "manual", pts, merge_prev=True,
             ),
         )
 
@@ -499,13 +552,11 @@ def news():
     items, seen = [], set()
     for tag, q in NEWS_QUERIES:
         try:
-            r = requests.get(
+            r = get_with_retry(
                 "https://news.google.com/rss/search",
                 params={"q": q + " when:7d", "hl": "en-US", "gl": "US", "ceid": "US:en"},
-                headers=UA,
                 timeout=20,
             )
-            r.raise_for_status()
             root = ET.fromstring(r.content)
             n = 0
             for it in root.iter("item"):
@@ -522,13 +573,7 @@ def news():
                 pub = it.findtext("pubDate")
                 ts = email.utils.parsedate_to_datetime(pub).isoformat() if pub else None
                 items.append(
-                    {
-                        "tag": tag,
-                        "title": title,
-                        "source": src,
-                        "url": it.findtext("link"),
-                        "time": ts,
-                    }
+                    {"tag": tag, "title": title, "source": src, "url": it.findtext("link"), "time": ts}
                 )
                 n += 1
                 if n >= 12:
@@ -547,8 +592,7 @@ if __name__ == "__main__":
     attempt("nyfed", nyfed)
     attempt("ecos", ecos)
     naver_all()
-    smbs_xml_all()
-    bluegamma_irs()
+    smbs_all()
     futures_proxy()
     attempt("manual", manual)
     out = {

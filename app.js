@@ -49,22 +49,25 @@
 
   const NAMES = {
     KTB1Y: "KTB 1Y", KTB2Y: "KTB 2Y", KTB3Y: "KTB 3Y", KTB5Y: "KTB 5Y",
-    KTB10Y: "KTB 10Y", KTB20Y: "KTB 20Y", KTB30Y: "KTB 30Y",
+    KTB7Y: "KTB 7Y", KTB10Y: "KTB 10Y", KTB15Y: "KTB 15Y", KTB20Y: "KTB 20Y", KTB30Y: "KTB 30Y",
     IRS1Y: "IRS 1Y", IRS2Y: "IRS 2Y", IRS3Y: "IRS 3Y", IRS4Y: "IRS 4Y",
-    IRS5Y: "IRS 5Y", IRS7Y: "IRS 7Y", IRS10Y: "IRS 10Y", IRS15Y: "IRS 15Y",
-    CCS1Y: "CCS 1Y", CCS2Y: "CCS 2Y", CCS3Y: "CCS 3Y", CCS5Y: "CCS 5Y",
-    CCS7Y: "CCS 7Y", CCS10Y: "CCS 10Y",
+    IRS5Y: "IRS 5Y", IRS7Y: "IRS 7Y", IRS10Y: "IRS 10Y", IRS12Y: "IRS 12Y",
+    IRS15Y: "IRS 15Y", IRS20Y: "IRS 20Y", IRS30Y: "IRS 30Y",
+    CCS1Y: "CCS 1Y", CCS2Y: "CCS 2Y", CCS3Y: "CCS 3Y", CCS4Y: "CCS 4Y",
+    CCS5Y: "CCS 5Y", CCS7Y: "CCS 7Y", CCS10Y: "CCS 10Y", CCS12Y: "CCS 12Y",
+    CCS15Y: "CCS 15Y", CCS20Y: "CCS 20Y", CCS30Y: "CCS 30Y",
     CD91: "CD 91D", CP91: "CP 91D", MSB1Y: "MSB 1Y", MSB2Y: "MSB 2Y", CORP3Y: "Corp 3Y AA-",
     CALL: "Call O/N",
     UST3M: "UST 3M", UST1Y: "UST 1Y", UST2Y: "UST 2Y", UST3Y: "UST 3Y",
-    UST5Y: "UST 5Y", UST10Y: "UST 10Y", UST20Y: "UST 20Y", UST30Y: "UST 30Y",
+    UST5Y: "UST 5Y", UST7Y: "UST 7Y", UST10Y: "UST 10Y", UST20Y: "UST 20Y", UST30Y: "UST 30Y",
     SOFR: "SOFR O/N", SOFR30: "SOFR 30D", SOFR90: "SOFR 90D",
     KTBF3Y: "KTBF 3Y", KTBF10Y: "KTBF 10Y",
     USDKRW: "USDKRW", KOSPI: "KOSPI", DXY: "DXY",
   };
   const nm = (k) => NAMES[k] || k;
 
-  const TENOR_ORDER = ["1Y", "2Y", "3Y", "4Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"];
+  const TENOR_ORDER = ["1Y", "2Y", "3Y", "4Y", "5Y", "7Y", "10Y", "12Y", "15Y", "20Y", "30Y"];
+  const BRIEF_TENORS = ["1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"];
   const tenorNum = (t) => parseInt(t, 10) || 0;
 
   const CORR_ASSETS = [
@@ -81,36 +84,52 @@
     { id: "ktb2s10s", cat: "Curve", t: "curve", ins: "KTB", lo: "2Y", hi: "10Y", n: "KTB 2s10s", legs: [["KTB10Y", 1], ["KTB2Y", -1]] },
     { id: "ktb3s10s", cat: "Curve", t: "curve", ins: "KTB", lo: "3Y", hi: "10Y", n: "KTB 3s10s", legs: [["KTB10Y", 1], ["KTB3Y", -1]] },
     { id: "ktb5s10s", cat: "Curve", t: "curve", ins: "KTB", lo: "5Y", hi: "10Y", n: "KTB 5s10s", legs: [["KTB10Y", 1], ["KTB5Y", -1]] },
+    { id: "ktb10s20s", cat: "Curve", t: "curve", ins: "KTB", lo: "10Y", hi: "20Y", n: "KTB 10s20s", legs: [["KTB20Y", 1], ["KTB10Y", -1]] },
     { id: "ktb10s30s", cat: "Curve", t: "curve", ins: "KTB", lo: "10Y", hi: "30Y", n: "KTB 10s30s", legs: [["KTB30Y", 1], ["KTB10Y", -1]] },
     { id: "ktb2510", cat: "Curve", t: "fly", ins: "KTB", n: "KTB 2s5s10s Fly", legs: [["KTB5Y", 2], ["KTB2Y", -1], ["KTB10Y", -1]] },
     { id: "ktb3510", cat: "Curve", t: "fly", ins: "KTB", n: "KTB 3s5s10s Fly", legs: [["KTB5Y", 2], ["KTB3Y", -1], ["KTB10Y", -1]] },
     // IRS & CCS curves
     { id: "irs1s3s", cat: "Curve", t: "curve", ins: "IRS", lo: "1Y", hi: "3Y", n: "IRS 1s3s", legs: [["IRS3Y", 1], ["IRS1Y", -1]] },
     { id: "irs1s5s", cat: "Curve", t: "curve", ins: "IRS", lo: "1Y", hi: "5Y", n: "IRS 1s5s", legs: [["IRS5Y", 1], ["IRS1Y", -1]] },
-    { id: "irs3s5s", cat: "Curve", t: "curve", ins: "IRS", lo: "3Y", hi: "5Y", n: "IRS 3s5s", legs: [["IRS5Y", 1], ["IRS3Y", -1]] },
-    { id: "irs135", cat: "Curve", t: "fly", ins: "IRS", n: "IRS 1s3s5s Fly", legs: [["IRS3Y", 2], ["IRS1Y", -1], ["IRS5Y", -1]] },
     { id: "irs2s10s", cat: "Curve", t: "curve", ins: "IRS", lo: "2Y", hi: "10Y", n: "IRS 2s10s", legs: [["IRS10Y", 1], ["IRS2Y", -1]] },
-    { id: "ccs1s3s", cat: "Curve", t: "curve", ins: "CCS", lo: "1Y", hi: "3Y", n: "CCS 1s3s", legs: [["CCS3Y", 1], ["CCS1Y", -1]] },
+    { id: "irs5s10s", cat: "Curve", t: "curve", ins: "IRS", lo: "5Y", hi: "10Y", n: "IRS 5s10s", legs: [["IRS10Y", 1], ["IRS5Y", -1]] },
+    { id: "irs10s20s", cat: "Curve", t: "curve", ins: "IRS", lo: "10Y", hi: "20Y", n: "IRS 10s20s", legs: [["IRS20Y", 1], ["IRS10Y", -1]] },
+    { id: "irs2510", cat: "Curve", t: "fly", ins: "IRS", n: "IRS 2s5s10s Fly", legs: [["IRS5Y", 2], ["IRS2Y", -1], ["IRS10Y", -1]] },
     { id: "ccs1s5s", cat: "Curve", t: "curve", ins: "CCS", lo: "1Y", hi: "5Y", n: "CCS 1s5s", legs: [["CCS5Y", 1], ["CCS1Y", -1]] },
-    { id: "ccs3s5s", cat: "Curve", t: "curve", ins: "CCS", lo: "3Y", hi: "5Y", n: "CCS 3s5s", legs: [["CCS5Y", 1], ["CCS3Y", -1]] },
+    { id: "ccs2s10s", cat: "Curve", t: "curve", ins: "CCS", lo: "2Y", hi: "10Y", n: "CCS 2s10s", legs: [["CCS10Y", 1], ["CCS2Y", -1]] },
+    { id: "ccs5s10s", cat: "Curve", t: "curve", ins: "CCS", lo: "5Y", hi: "10Y", n: "CCS 5s10s", legs: [["CCS10Y", 1], ["CCS5Y", -1]] },
+    { id: "ccs10s20s", cat: "Curve", t: "curve", ins: "CCS", lo: "10Y", hi: "20Y", n: "CCS 10s20s", legs: [["CCS20Y", 1], ["CCS10Y", -1]] },
     // Bond-Swap Spreads (IRS - KTB)
     { id: "bs1", cat: "Bond-Swap", t: "bs", ten: "1Y", n: "Bond-Swap 1Y (IRS−KTB)", legs: [["IRS1Y", 1], ["KTB1Y", -1]] },
+    { id: "bs2", cat: "Bond-Swap", t: "bs", ten: "2Y", n: "Bond-Swap 2Y (IRS−KTB)", legs: [["IRS2Y", 1], ["KTB2Y", -1]] },
     { id: "bs3", cat: "Bond-Swap", t: "bs", ten: "3Y", n: "Bond-Swap 3Y (IRS−KTB)", legs: [["IRS3Y", 1], ["KTB3Y", -1]] },
     { id: "bs5", cat: "Bond-Swap", t: "bs", ten: "5Y", n: "Bond-Swap 5Y (IRS−KTB)", legs: [["IRS5Y", 1], ["KTB5Y", -1]] },
     { id: "bs10", cat: "Bond-Swap", t: "bs", ten: "10Y", n: "Bond-Swap 10Y (IRS−KTB)", legs: [["IRS10Y", 1], ["KTB10Y", -1]] },
+    { id: "bs20", cat: "Bond-Swap", t: "bs", ten: "20Y", n: "Bond-Swap 20Y (IRS−KTB)", legs: [["IRS20Y", 1], ["KTB20Y", -1]] },
+    { id: "bs30", cat: "Bond-Swap", t: "bs", ten: "30Y", n: "Bond-Swap 30Y (IRS−KTB)", legs: [["IRS30Y", 1], ["KTB30Y", -1]] },
     // Asset-Swap Spreads (KTB - CCS)
     { id: "asw1", cat: "Asset-Swap", t: "asw", ten: "1Y", n: "Asset-Swap 1Y (KTB−CCS)", legs: [["KTB1Y", 1], ["CCS1Y", -1]] },
+    { id: "asw2", cat: "Asset-Swap", t: "asw", ten: "2Y", n: "Asset-Swap 2Y (KTB−CCS)", legs: [["KTB2Y", 1], ["CCS2Y", -1]] },
     { id: "asw3", cat: "Asset-Swap", t: "asw", ten: "3Y", n: "Asset-Swap 3Y (KTB−CCS)", legs: [["KTB3Y", 1], ["CCS3Y", -1]] },
     { id: "asw5", cat: "Asset-Swap", t: "asw", ten: "5Y", n: "Asset-Swap 5Y (KTB−CCS)", legs: [["KTB5Y", 1], ["CCS5Y", -1]] },
     { id: "asw10", cat: "Asset-Swap", t: "asw", ten: "10Y", n: "Asset-Swap 10Y (KTB−CCS)", legs: [["KTB10Y", 1], ["CCS10Y", -1]] },
-    // Swap Basis (IRS - CCS)
-    { id: "basis1", cat: "Basis", t: "basis", ten: "1Y", n: "Swap Basis 1Y (IRS−CCS)", legs: [["IRS1Y", 1], ["CCS1Y", -1]] },
-    { id: "basis3", cat: "Basis", t: "basis", ten: "3Y", n: "Swap Basis 3Y (IRS−CCS)", legs: [["IRS3Y", 1], ["CCS3Y", -1]] },
-    { id: "basis5", cat: "Basis", t: "basis", ten: "5Y", n: "Swap Basis 5Y (IRS−CCS)", legs: [["IRS5Y", 1], ["CCS5Y", -1]] },
+    { id: "asw20", cat: "Asset-Swap", t: "asw", ten: "20Y", n: "Asset-Swap 20Y (KTB−CCS)", legs: [["KTB20Y", 1], ["CCS20Y", -1]] },
+    { id: "asw30", cat: "Asset-Swap", t: "asw", ten: "30Y", n: "Asset-Swap 30Y (KTB−CCS)", legs: [["KTB30Y", 1], ["CCS30Y", -1]] },
+    // Cross-Currency Swap Basis (CCS - IRS)
+    { id: "basis1", cat: "Basis", t: "basis", ten: "1Y", n: "Basis 1Y (CCS−IRS)", legs: [["CCS1Y", 1], ["IRS1Y", -1]] },
+    { id: "basis2", cat: "Basis", t: "basis", ten: "2Y", n: "Basis 2Y (CCS−IRS)", legs: [["CCS2Y", 1], ["IRS2Y", -1]] },
+    { id: "basis3", cat: "Basis", t: "basis", ten: "3Y", n: "Basis 3Y (CCS−IRS)", legs: [["CCS3Y", 1], ["IRS3Y", -1]] },
+    { id: "basis5", cat: "Basis", t: "basis", ten: "5Y", n: "Basis 5Y (CCS−IRS)", legs: [["CCS5Y", 1], ["IRS5Y", -1]] },
+    { id: "basis7", cat: "Basis", t: "basis", ten: "7Y", n: "Basis 7Y (CCS−IRS)", legs: [["CCS7Y", 1], ["IRS7Y", -1]] },
+    { id: "basis10", cat: "Basis", t: "basis", ten: "10Y", n: "Basis 10Y (CCS−IRS)", legs: [["CCS10Y", 1], ["IRS10Y", -1]] },
+    { id: "basis15", cat: "Basis", t: "basis", ten: "15Y", n: "Basis 15Y (CCS−IRS)", legs: [["CCS15Y", 1], ["IRS15Y", -1]] },
+    { id: "basis20", cat: "Basis", t: "basis", ten: "20Y", n: "Basis 20Y (CCS−IRS)", legs: [["CCS20Y", 1], ["IRS20Y", -1]] },
+    { id: "basis30", cat: "Basis", t: "basis", ten: "30Y", n: "Basis 30Y (CCS−IRS)", legs: [["CCS30Y", 1], ["IRS30Y", -1]] },
     // Cross-Market & Carry
     { id: "krus2", cat: "Cross-Mkt", t: "krus", ten: "2Y", n: "KTB 2Y − UST 2Y", legs: [["KTB2Y", 1], ["UST2Y", -1]] },
     { id: "krus5", cat: "Cross-Mkt", t: "krus", ten: "5Y", n: "KTB 5Y − UST 5Y", legs: [["KTB5Y", 1], ["UST5Y", -1]] },
     { id: "krus10", cat: "Cross-Mkt", t: "krus", ten: "10Y", n: "KTB 10Y − UST 10Y", legs: [["KTB10Y", 1], ["UST10Y", -1]] },
+    { id: "krus20", cat: "Cross-Mkt", t: "krus", ten: "20Y", n: "KTB 20Y − UST 20Y", legs: [["KTB20Y", 1], ["UST20Y", -1]] },
     { id: "krus30", cat: "Cross-Mkt", t: "krus", ten: "30Y", n: "KTB 30Y − UST 30Y", legs: [["KTB30Y", 1], ["UST30Y", -1]] },
     { id: "carry3", cat: "Cross-Mkt", t: "carry", ten: "3Y", n: "KTB 3Y − CD 91D (Carry)", legs: [["KTB3Y", 1], ["CD91", -1]] },
     { id: "carryirs1", cat: "Cross-Mkt", t: "carry", ten: "1Y", n: "IRS 1Y − CD 91D", legs: [["IRS1Y", 1], ["CD91", -1]] },
@@ -544,40 +563,37 @@
   }
 
   function renderBrief() {
-    // 1. Dynamic Editorial Thesis Headline & Lede
+    // 1. Clear, concise Desk Snapshot Headline (no trade setup jargon in headline)
     const k3 = S.KTB3Y?.data, k10 = S.KTB10Y?.data, fx = S.USDKRW?.data, kp = S.KOSPI?.data;
     const sp310 = computeLinearSpread([["KTB10Y", 1], ["KTB3Y", -1]]);
-    const topIdea = cachedIdeas[0];
 
     if (k3 && k10 && sp310) {
-      const d3 = (k3.at(-1)[1] - (k3.at(-2)?.[1] ?? k3.at(-1)[1])) * 100;
-      const d10 = (k10.at(-1)[1] - (k10.at(-2)?.[1] ?? k10.at(-1)[1])) * 100;
+      const v3 = k3.at(-1)[1], v10 = k10.at(-1)[1];
+      const d3 = (v3 - (k3.at(-2)?.[1] ?? v3)) * 100;
+      const d10 = (v10 - (k10.at(-2)?.[1] ?? v10)) * 100;
       const slope = sp310.at(-1)[1];
       const dSlope = slope - (sp310.at(-2)?.[1] ?? slope);
-      const regime =
-        d10 < -0.5 && dSlope < 0 ? "bull-flattens"
-        : d10 < -0.5 && dSlope >= 0 ? "bull-steepens"
-        : d10 > 0.5 && dSlope > 0 ? "bear-steepens"
-        : d10 > 0.5 && dSlope <= 0 ? "bear-flattens"
-        : "trades range-bound";
 
-      const fxTxt = fx ? `USDKRW at ${fx.at(-1)[1].toFixed(1)}` : "";
-      const kpTxt = kp ? `KOSPI ${kp.at(-1)[1].toLocaleString(undefined, { maximumFractionDigits: 0 })}` : "";
-      const stretchTxt = topIdea
-        ? `top conviction setup is <em>${esc(topIdea.sp.n)}</em> (${fmtSign(topIdea.st.z, 1, "σ")}).`
-        : `KTB 3s10s holds at <em>${slope.toFixed(1)} bp</em>.`;
+      const dir =
+        d3 <= -0.5 && d10 <= -0.5 ? "KTB Yields Lower"
+        : d3 >= 0.5 && d10 >= 0.5 ? "KTB Yields Higher"
+        : Math.abs(d3) < 0.5 && Math.abs(d10) < 0.5 ? "KTB Yields Steady"
+        : "KTB Curve Mixed";
 
-      $("#thesisHeadline").innerHTML = `KTB curve ${regime} with 3s10s at ${slope.toFixed(1)} bp; ${stretchTxt}`;
+      $("#thesisHeadline").textContent = `${dir} — 3Y ${v3.toFixed(3)}% (${fmtSign(d3, 1, "bp")}) · 10Y ${v10.toFixed(3)}% (${fmtSign(d10, 1, "bp")})`;
+
       const irs5 = S.IRS5Y?.data?.at(-1)?.[1];
       const ccs5 = S.CCS5Y?.data?.at(-1)?.[1];
       const k5 = S.KTB5Y?.data?.at(-1)?.[1];
-      const bs5 = irs5 != null && k5 != null ? `5Y bond-swap (IRS−KTB) sits at ${((irs5 - k5) * 100).toFixed(1)} bp` : "";
-      const asw5 = ccs5 != null && k5 != null ? `5Y asset-swap (KTB−CCS) at ${((k5 - ccs5) * 100).toFixed(1)} bp` : "";
-      $("#thesisLede").textContent = [
-        `${kpTxt}${kpTxt && fxTxt ? ", " : ""}${fxTxt}.`,
-        `KTB 3Y closed ${k3.at(-1)[1].toFixed(3)}% (${fmtSign(d3, 1, "bp")}) and 10Y at ${k10.at(-1)[1].toFixed(3)}% (${fmtSign(d10, 1, "bp")}).`,
-        [bs5, asw5].filter(Boolean).join(" and ") + (bs5 || asw5 ? "." : ""),
-      ].filter(Boolean).join(" ");
+      const parts = [
+        `3s10s ${fmtSign(slope, 1, "bp")} (${fmtSign(dSlope, 1, "bp")})`,
+        kp ? `KOSPI ${kp.at(-1)[1].toLocaleString(undefined, { maximumFractionDigits: 0 })}` : null,
+        fx ? `USDKRW ${fx.at(-1)[1].toFixed(1)}` : null,
+        irs5 != null && k5 != null ? `5Y IRS−KTB ${fmtSign((irs5 - k5) * 100, 1, "bp")}` : null,
+        ccs5 != null && k5 != null ? `5Y KTB−CCS ${fmtSign((k5 - ccs5) * 100, 1, "bp")}` : null,
+        ccs5 != null && irs5 != null ? `5Y Basis (CCS−IRS) ${fmtSign((ccs5 - irs5) * 100, 1, "bp")}` : null,
+      ].filter(Boolean);
+      $("#thesisLede").textContent = parts.join(" · ");
     }
 
     // 2. Macro Pulse Strip (KOSPI, USDKRW, KTB 3Y/10Y, CD 91D, IRS 5Y, CCS 5Y, UST 10Y)
@@ -654,8 +670,7 @@
   }
 
   function renderBriefCurves() {
-    const tenors = ["1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y"];
-    const activeTenors = tenors.filter((t) => S["KTB" + t] || S["IRS" + t] || S["CCS" + t]);
+    const activeTenors = BRIEF_TENORS;
     const curvePts = (pref, days = 0) =>
       activeTenors
         .filter((t) => S[pref + t])
@@ -685,18 +700,18 @@
     }
 
     drawLineChart($("#briefCurveChart"), lines, {
-      cat: true, cats: activeTenors, fmt: (v) => v.toFixed(2) + "%", h: 215,
+      cat: true, cats: activeTenors, fmt: (v) => v.toFixed(2) + "%", h: 195,
     });
     $("#briefCurveLeg").innerHTML = lines
       .map((l) => `<span class="${l.dash ? "dashed" : ""}" style="--c:${l.c}">${esc(l.n)}</span>`)
       .join("");
 
-    // Unified Benchmark Curve Table
+    // Unified Benchmark Curve Table (1Y, 2Y, 3Y, 5Y, 7Y, 10Y, 15Y, 20Y, 30Y)
     const cellRate = (k) => {
       const pts = S[k]?.data;
       if (!pts?.length) return `<td class="mono neutral">–</td>`;
       const last = pts.at(-1)[1], d1 = pts.length > 1 ? (last - pts.at(-2)[1]) * 100 : null;
-      return `<td class="mono">${last.toFixed(3)}<span class="sub-num ${chgClass(d1)}">${d1 == null ? "" : fmtSign(d1, 1)}</span></td>`;
+      return `<td class="mono">${last.toFixed(2)}<span class="sub-num ${chgClass(d1)}">${d1 == null ? "" : fmtSign(d1, 1)}</span></td>`;
     };
     const cellSp = (a, b) => {
       const pa = S[a]?.data, pb = S[b]?.data;
@@ -714,6 +729,7 @@
           ${cellRate("CCS" + t)}
           ${cellSp("IRS" + t, "KTB" + t)}
           ${cellSp("KTB" + t, "CCS" + t)}
+          ${cellSp("CCS" + t, "IRS" + t)}
           ${cellSp("KTB" + t, "UST" + t)}
         </tr>`
       )
@@ -729,8 +745,7 @@
 
   // ---------- View 2: Full Curves
   function renderFullCurves() {
-    const tenors = ["1Y", "2Y", "3Y", "4Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"];
-    const active = tenors.filter((t) => S["KTB" + t] || S["IRS" + t] || S["CCS" + t] || S["UST" + t]);
+    const active = TENOR_ORDER.filter((t) => S["KTB" + t] || S["IRS" + t] || S["CCS" + t] || S["UST" + t]);
     const getC = (pref, days = 0) =>
       active
         .filter((t) => S[pref + t])
@@ -740,7 +755,7 @@
     let lines = [], title = "", meta = "", fmt = (v) => v.toFixed(2) + "%", zero = false;
     if (fullCurveView === "all") {
       title = "KRW Sovereign & Swap Term Structure (%)";
-      meta = "Live closes: KTB (Naver/Refinitiv), IRS & CCS (SMBS / BlueGamma)";
+      meta = "Live closes: KTB (Naver/Refinitiv), IRS & CCS 1Y–20Y (SMBS Interdealer)";
       lines = [
         { n: "KTB", c: "var(--blue)", pts: getC("KTB") },
         { n: "KRW IRS", c: "var(--red)", pts: getC("IRS") },
@@ -780,7 +795,7 @@
 
     $("#fullCurveTitle").textContent = title;
     $("#fullCurveMeta").textContent = meta;
-    drawLineChart($("#fullCurveChart"), lines, { cat: true, cats: active, fmt, h: 270, zero });
+    drawLineChart($("#fullCurveChart"), lines, { cat: true, cats: active, fmt, h: 250, zero });
     $("#fullCurveLeg").innerHTML = lines
       .map((l) => `<span class="${l.dash ? "dashed" : ""}" style="--c:${l.c}">${esc(l.n)}</span>`)
       .join("");
@@ -810,14 +825,14 @@
 
     renderLadder("#krwLadder tbody", [
       ["KTB1Y", "KTB2Y", "KTB3Y", "KTB5Y", "KTB10Y", "KTB20Y", "KTB30Y"],
-      ["IRS1Y", "IRS2Y", "IRS3Y", "IRS4Y", "IRS5Y", "IRS7Y", "IRS10Y", "IRS15Y"],
-      ["CCS1Y", "CCS2Y", "CCS3Y", "CCS5Y", "CCS10Y"],
+      ["IRS1Y", "IRS2Y", "IRS3Y", "IRS4Y", "IRS5Y", "IRS7Y", "IRS10Y", "IRS12Y", "IRS15Y", "IRS20Y", "IRS30Y"],
+      ["CCS1Y", "CCS2Y", "CCS3Y", "CCS4Y", "CCS5Y", "CCS7Y", "CCS10Y", "CCS12Y", "CCS15Y", "CCS20Y", "CCS30Y"],
     ]);
 
     renderLadder("#mmUsdLadder tbody", [
       ["CD91", "CP91", "MSB1Y", "MSB2Y", "CORP3Y"],
       ["SOFR", "SOFR30", "SOFR90"],
-      ["UST3M", "UST1Y", "UST2Y", "UST3Y", "UST5Y", "UST10Y", "UST20Y", "UST30Y"],
+      ["UST3M", "UST1Y", "UST2Y", "UST3Y", "UST5Y", "UST7Y", "UST10Y", "UST20Y", "UST30Y"],
     ]);
   }
 
@@ -873,7 +888,7 @@
       const xTypes = [
         ["bs", "Bond-Swap (IRS − KTB)"],
         ["asw", "Asset-Swap (KTB − CCS)"],
-        ["basis", "Swap Basis (IRS − CCS)"],
+        ["basis", "Basis (CCS − IRS)"],
         ["krus", "Cross-Mkt (KTB − UST)"],
         ["carry", "Carry (vs CD 91D)"],
       ];
@@ -932,9 +947,9 @@
         title = rvFlipped ? `CCS ${t} − KTB ${t}` : `Asset-Swap ${t} (KTB ${t} − CCS ${t})`;
         legs = [["KTB" + t, m], ["CCS" + t, -m]];
       } else if (rvXType === "basis") {
-        typeLbl = "SWAP BASIS";
-        title = rvFlipped ? `CCS ${t} − IRS ${t}` : `Swap Basis ${t} (IRS ${t} − CCS ${t})`;
-        legs = [["IRS" + t, m], ["CCS" + t, -m]];
+        typeLbl = "BASIS SPREAD";
+        title = rvFlipped ? `IRS ${t} − CCS ${t}` : `Basis ${t} (CCS ${t} − IRS ${t})`;
+        legs = [["CCS" + t, m], ["IRS" + t, -m]];
       } else if (rvXType === "krus") {
         typeLbl = "CROSS-MARKET";
         title = rvFlipped ? `UST ${t} − KTB ${t}` : `KTB ${t} − UST ${t}`;
@@ -1275,11 +1290,11 @@
         macroBullet = `Asset-swap pickup is driven by USD funding & exporter FX hedging; USDKRW is ${mac.fxLevel ? mac.fxLevel.toFixed(1) : "n/a"} (${mac.fx20 != null ? fmtSign(mac.fx20, 1, "%") + " 20D" : "stable"}), directly influencing offshore CCS receiving demand.`;
       } else if (sp.t === "basis") {
         group = "Swap";
-        action = wide ? `Narrow ${sp.ten} IRS−CCS Basis` : `Widen ${sp.ten} IRS−CCS Basis`;
+        action = wide ? `Widen ${sp.ten} Basis (CCS−IRS)` : `Narrow ${sp.ten} Basis (CCS−IRS)`;
         struct = wide
-          ? `Receive IRS ${sp.ten} vs Pay CCS ${sp.ten}`
-          : `Pay IRS ${sp.ten} vs Receive CCS ${sp.ten}`;
-        macroBullet = `Cross-currency basis reflects onshore USD liquidity vs KRW funding; USDKRW 20D move (${mac.fx20 != null ? fmtSign(mac.fx20, 1, "%") : "n/a"}) is the key catalyst to watch for basis normalization.`;
+          ? `Pay CCS ${sp.ten} vs Receive IRS ${sp.ten} (fade rich basis)`
+          : `Receive CCS ${sp.ten} vs Pay IRS ${sp.ten} (fade deep negative basis)`;
+        macroBullet = `Cross-currency basis (CCS−IRS) sits at ${st.last.toFixed(1)} bp (${ord(st.pct)} pctile), reflecting onshore USD funding vs KRW liquidity; USDKRW 20D move (${mac.fx20 != null ? fmtSign(mac.fx20, 1, "%") : "n/a"}) is the key catalyst.`;
       } else if (sp.t === "krus") {
         group = "Macro";
         action = wide ? `Long KTB ${sp.ten} vs Short UST ${sp.ten}` : `Short KTB ${sp.ten} vs Long UST ${sp.ten}`;
