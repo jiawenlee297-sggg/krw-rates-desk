@@ -434,9 +434,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .kpi-cell .d {
   font-family: var(--font-num);
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--mute);
-  margin-top: 1px;
+  margin-top: 2px;
+  white-space: nowrap;
 }
 
 @media (max-width: 640px) {

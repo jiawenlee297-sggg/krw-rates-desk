@@ -625,7 +625,6 @@
         if (!pts?.length) return `<div class="kpi-cell"><div class="k">${lbl}</div><div class="v neutral">–</div><div class="d">No feed</div></div>`;
         const last = pts.at(-1)[1];
         const d1 = pts.length > 1 ? last - pts.at(-2)[1] : 0;
-        const d5 = pts.length > 5 ? last - pts.at(-6)[1] : 0;
         const df = (x, base) =>
           mode === "bp" ? fmtSign(x * 100, 1, "bp")
           : mode === "pct" ? fmtSign((x / (base || 1)) * 100, 2, "%")
@@ -633,7 +632,7 @@
         return `<div class="kpi-cell">
           <div class="k">${lbl}</div>
           <div class="v">${fmt(last)}</div>
-          <div class="d"><span class="${chgClass(d1)}">${df(d1, last - d1)}</span> 1D · <span class="${chgClass(d5)}">${df(d5, last - d5)}</span> 1W</div>
+          <div class="d"><span class="${chgClass(d1)}">${df(d1, last - d1)}</span> 1D</div>
         </div>`;
       })
       .join("");
