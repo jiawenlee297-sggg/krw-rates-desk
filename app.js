@@ -1226,14 +1226,21 @@
       const tens = availableTenors(rvCurve);
 
       if (rvMode === "tenor") {
-        if (!tens.includes(rvLegA)) rvLegA = tens.includes(isSGD ? "2Y" : "3Y") ? (isSGD ? "2Y" : "3Y") : tens[0];
-        if (!tens.includes(rvLegB) || rvLegB === rvLegA) rvLegB = tens.includes("10Y") && rvLegA !== "10Y" ? "10Y" : tens[tens.length - 1];
+        if (rvLegA && !tens.includes(rvLegA)) rvLegA = null;
+        if (rvLegB && !tens.includes(rvLegB)) rvLegB = null;
+        if (rvLegA && rvLegB && rvLegA === rvLegB) rvLegB = null;
       } else {
         rvFlyLegs = rvFlyLegs.filter((t) => tens.includes(t));
-        if (rvFlyLegs.length < 3 && tens.length >= 3) {
-          rvFlyLegs = [tens[0], tens[Math.floor(tens.length / 2)], tens[tens.length - 1]];
-        }
       }
+
+      const selCount = rvMode === "tenor" ? (rvLegA ? 1 : 0) + (rvLegB ? 1 : 0) : rvFlyLegs.length;
+      const hint =
+        rvMode === "tenor"
+          ? selCount === 0 ? "Select 2 Tenors (click to toggle)"
+            : selCount === 1 ? "Select 1 more Tenor (or click to unselect)"
+            : "Tenors (B − A · click to unselect)"
+          : selCount < 3 ? `Select ${3 - selCount} more Tenor${3 - selCount > 1 ? "s" : ""} (click to toggle)`
+            : "Butterfly (2×Belly − Wings · click to unselect)";
 
       bar.innerHTML = `
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -1243,7 +1250,7 @@
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="eyebrow mute">${rvMode === "tenor" ? "Click Any 2 Tenors (B − A)" : "Click Any 3 Tenors (2×Belly − Wings)"}</span>
+          <span class="eyebrow mute">${hint}</span>
           <div class="tenor-pills" id="rvTenorStrip">
             ${tens.map((t) => {
               let cls = "", tag = "";
@@ -1256,8 +1263,9 @@
                 else if (idx === 1) { cls = "leg-b"; tag = '<span class="badge-sm">2×B</span>'; }
                 else if (idx === 2) { cls = "leg-c"; tag = '<span class="badge-sm">W2</span>'; }
               }
-              return `<button class="tenor-btn ${cls}" type="button" data-ten="${t}">${t}${tag}</button>`;
+              return `<button class="tenor-btn ${cls}" type="button" data-ten="${t}" title="${cls ? "Click to unselect" : "Click to select"}">${t}${tag}</button>`;
             }).join("")}
+            ${selCount > 0 ? `<button class="pill" type="button" id="rvClearTenors" title="Clear selected tenors">Clear</button>` : ""}
           </div>
         </div>
       `;
@@ -1341,12 +1349,26 @@
     let typeLbl = "", title = "", legs = [];
     if (rvMode === "tenor") {
       typeLbl = "TENOR SPREAD";
+      if (!rvLegA || !rvLegB) {
+        const picked = rvLegA || rvLegB;
+        const msg = picked
+          ? `${curveLbl(rvCurve)} ${picked} selected — pick 1 more tenor`
+          : `${curveLbl(rvCurve)} — select any 2 tenors above`;
+        return { typeLbl, title: msg, legs: [], pts: null, st: null, incomplete: true, need: picked ? 1 : 2 };
+      }
       const hi = rvFlipped ? rvLegA : rvLegB;
       const lo = rvFlipped ? rvLegB : rvLegA;
       title = `${curveLbl(rvCurve)} ${lo.replace(/Y$/, "")}s${hi.replace(/Y$/, "")}s (${hi} − ${lo})`;
       legs = [[rvCurve + hi, 1], [rvCurve + lo, -1]];
     } else if (rvMode === "fly") {
       typeLbl = "BUTTERFLY";
+      if (rvFlyLegs.length < 3) {
+        const need = 3 - rvFlyLegs.length;
+        const msg = rvFlyLegs.length
+          ? `${curveLbl(rvCurve)} ${rvFlyLegs.join(" / ")} — pick ${need} more tenor${need > 1 ? "s" : ""}`
+          : `${curveLbl(rvCurve)} — select any 3 tenors above`;
+        return { typeLbl, title: msg, legs: [], pts: null, st: null, incomplete: true, need };
+      }
       const sorted = [...rvFlyLegs].sort((a, b) => tenorNum(a) - tenorNum(b));
       const mult = rvFlipped ? -1 : 1;
       title = `${curveLbl(rvCurve)} ${sorted.join("/")} Fly (${rvFlipped ? "Wings − 2×Belly" : "2×Belly − Wings"})`;
@@ -1417,10 +1439,17 @@
   }
 
   function renderRvAnalysis() {
-    const { typeLbl, title, pts, st } = getActiveRvSpread();
+    const { typeLbl, title, pts, st, incomplete, need } = getActiveRvSpread();
     $("#rvActiveType").textContent = typeLbl;
     $("#rvActiveTitle").textContent = title;
-    $("#rvWindowTag").textContent = `Lookback: ${lbLabel()} · ${st ? st.w.length + " sessions" : ""}`;
+    $("#rvWindowTag").textContent = st ? `Lookback: ${lbLabel()} · ${st.w.length} sessions` : `Lookback: ${lbLabel()}`;
+
+    if (incomplete) {
+      $("#rvStatRibbon").innerHTML = `<div class="stat-cell" style="grid-column:1/-1"><div class="k">Custom Spread</div><div class="v neutral">Select ${need} more tenor${need > 1 ? "s" : ""} above to compute spread, Z-score &amp; bands.</div></div>`;
+      drawLineChart($("#rvChart"), [], { empty: `Pick ${need} more tenor${need > 1 ? "s" : ""} above`, h: 275 });
+      $("#rvTechStrip").innerHTML = "";
+      return;
+    }
 
     if (!st) {
       $("#rvStatRibbon").innerHTML = `<div class="stat-cell" style="grid-column:1/-1"><div class="k">Status</div><div class="v neutral">Insufficient overlapping history for this pair.</div></div>`;
@@ -2260,9 +2289,33 @@
   });
 
   $("#rvPickerBar").addEventListener("click", (e) => {
+    const clr = e.target.closest("#rvClearTenors");
+    if (clr) {
+      if (rvMode === "tenor") { rvLegA = null; rvLegB = null; }
+      else if (rvMode === "fly") { rvFlyLegs = []; }
+      rvFlipped = false;
+      rvSelectedScreenerId = null;
+      renderRvPicker();
+      renderRvAnalysis();
+      return;
+    }
     const cb = e.target.closest("button[data-rvc]");
     if (cb) {
       rvCurve = cb.dataset.rvc;
+      const tens = availableTenors(rvCurve);
+      if (rvMode === "tenor") {
+        if (rvLegA && !tens.includes(rvLegA)) rvLegA = null;
+        if (rvLegB && !tens.includes(rvLegB)) rvLegB = null;
+        if (!rvLegA && !rvLegB && tens.length >= 2) {
+          rvLegA = tens.includes("2Y") ? "2Y" : tens[0];
+          rvLegB = tens.includes("10Y") && rvLegA !== "10Y" ? "10Y" : tens[tens.length - 1];
+        }
+      } else if (rvMode === "fly") {
+        rvFlyLegs = rvFlyLegs.filter((t) => tens.includes(t));
+        if (rvFlyLegs.length === 0 && tens.length >= 3) {
+          rvFlyLegs = [tens[0], tens[Math.floor(tens.length / 2)], tens[tens.length - 1]];
+        }
+      }
       rvFlipped = false;
       renderRvPicker();
       renderRvAnalysis();
@@ -2272,21 +2325,35 @@
     if (tb) {
       const t = tb.dataset.ten;
       if (rvMode === "tenor") {
-        if (t === rvLegB) return;
         if (t === rvLegA) {
-          const tmp = rvLegA; rvLegA = rvLegB; rvLegB = tmp;
-        } else {
-          rvLegA = rvLegB;
+          rvLegA = null;
+        } else if (t === rvLegB) {
+          rvLegB = null;
+        } else if (!rvLegA && !rvLegB) {
+          rvLegA = t;
+        } else if (!rvLegA) {
+          rvLegA = t;
+        } else if (!rvLegB) {
           rvLegB = t;
+        } else {
+          // Both A and B already selected: start a fresh selection from this tenor
+          rvLegA = t;
+          rvLegB = null;
         }
-        // Keep natural curve order (short -> long) unless flipped
-        if (tenorNum(rvLegA) > tenorNum(rvLegB)) {
+        // Keep natural curve order (short -> long) once both legs are chosen
+        if (rvLegA && rvLegB && tenorNum(rvLegA) > tenorNum(rvLegB)) {
           const tmp = rvLegA; rvLegA = rvLegB; rvLegB = tmp;
         }
         rvFlipped = false;
       } else if (rvMode === "fly") {
-        if (rvFlyLegs.includes(t)) return;
-        rvFlyLegs = [...rvFlyLegs.slice(1), t].sort((a, b) => tenorNum(a) - tenorNum(b));
+        if (rvFlyLegs.includes(t)) {
+          rvFlyLegs = rvFlyLegs.filter((x) => x !== t);
+        } else if (rvFlyLegs.length < 3) {
+          rvFlyLegs = [...rvFlyLegs, t].sort((a, b) => tenorNum(a) - tenorNum(b));
+        } else {
+          rvFlyLegs = [t];
+        }
+        rvFlipped = false;
       }
       rvSelectedScreenerId = null;
       renderRvPicker();
