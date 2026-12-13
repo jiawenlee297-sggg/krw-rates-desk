@@ -783,12 +783,17 @@ NEWS_QUERIES_KRW = [
 KOREA_RE = re.compile(r"korea|korean|\bwon\b|krw|\bbok\b|kospi|seoul|ktb", re.I)
 
 NEWS_QUERIES_SGD = [
-    ("MAS", '"Monetary Authority of Singapore" OR "MAS" policy OR S$NEER OR inflation'),
-    ("Bonds", 'Singapore bond yields OR SGS OR SORA OR "T-bill" Singapore'),
-    ("FX", 'Singapore dollar OR USDSGD OR "SGD" currency'),
-    ("Macro", 'Singapore inflation OR GDP OR CPI OR "Straits Times Index" OR STI'),
+    ("MAS", '"Monetary Authority of Singapore" OR "MAS" monetary policy OR S$NEER'),
+    ("Bonds", '"Singapore" bond yields OR "SGS" OR "SORA" OR "T-bill" auction'),
+    ("FX", '"Singapore dollar" OR USDSGD OR "SGD" forex OR exchange rate'),
+    ("Macro", 'Singapore inflation OR GDP OR exports OR CPI OR "Straits Times Index"'),
 ]
-SG_RE = re.compile(r"singapore|singaporean|\bsgd\b|\bmas\b|sora|usdsgd|s\$neer|\bsti\b|straits times|t-bill|\bsgs\b", re.I)
+SG_RE = re.compile(r"singapore|singaporean|\bsgd\b|\bmas\b|sora|usdsgd|s\$neer|straits times|t-bill|\bsgs\b", re.I)
+NEWS_NOISE_RE = re.compile(
+    r"stock price, news|interactive stock chart|charts, data and news|quote and history|"
+    r"\bconvert\b.*\bto\b|\busdt\b|\bbybit\b|\bbinance\b|exchange rate calculator|currency converter",
+    re.I,
+)
 
 
 def fetch_news(queries, rx, prefix):
@@ -807,7 +812,7 @@ def fetch_news(queries, rx, prefix):
                 src = it.findtext("source") or ""
                 if src and title.endswith(" - " + src):
                     title = title[: -len(src) - 3]
-                if not rx.search(title):
+                if not rx.search(title) or NEWS_NOISE_RE.search(title):
                     continue
                 key = re.sub(r"\W", "", title.lower())[:60]
                 if key in seen:
