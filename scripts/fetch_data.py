@@ -1,19 +1,26 @@
-"""Fetch live public KRW rates, full-curve IRS & CCS (1Y-20Y), CD91, UST, SOFR, FX/equities, and Korea news.
+"""Fetch live public KRW & SGD rates, IRS/OIS/CCS curves, money markets, UST, SOFR, FX/equities, and news.
 
 All primary feeds are free and require no API keys:
+  KRW:
   - Naver Finance (Refinitiv): KTB 1Y, 2Y, 3Y, 5Y, 10Y, 20Y, 30Y daily yields (3Y history)
   - SMBS (Seoul Money Brokerage Services):
       * Public XML: 3Y daily history for IRS 1Y/3Y/5Y, CCS/CRS 1Y/3Y/5Y, CD91, CP91, MSB1Y/2Y, Corp 3Y AA-
-      * Public daily curve pages: Full 10-tenor IRS & CCS/CRS curves (1Y, 2Y, 3Y, 4Y, 5Y, 7Y, 10Y, 12Y, 15Y, 20Y),
-        incrementally backfilled across the last 260 Korean business days (~1Y) and merged with prior runs.
-  - US Treasury: Daily Par Yield Curve (3M, 1Y, 2Y, 3Y, 5Y, 10Y, 20Y, 30Y)
-  - NY Fed: SOFR overnight and 30D/90D compounded averages
+      * Public daily curve pages: Full 10-tenor IRS & CCS/CRS curves (1Y-20Y), incrementally backfilled.
   - Yahoo Finance: USDKRW, KOSPI, DXY
-  - Google News RSS: Korea BOK, KTB/Bonds, FX, Macro headlines
+  SGD:
+  - MAS (Monetary Authority of Singapore):
+      * BenchmarkPricesAndYields CSV: 3Y daily SGS yields (6M, 1Y T-Bills; 2Y, 5Y, 10Y, 15Y, 20Y, 30Y, 50Y)
+      * DomesticInterestRates CSV: 3Y daily SORA O/N and 1M/3M/6M Compounded SORA
+  - BlueGamma: Live daily SGD SORA OIS swap curve (6M, 1Y, 2Y, 3Y, 4Y, 5Y, 7Y, 10Y, 15Y, 20Y, 30Y; 1Y+ history)
+  - Yahoo Finance: USDSGD, STI (^STI)
+  Global & News:
+  - US Treasury: Daily Par Yield Curve (3M, 1Y, 2Y, 3Y, 5Y, 7Y, 10Y, 20Y, 30Y)
+  - NY Fed: SOFR overnight and 30D/90D compounded averages
+  - Google News RSS: Korea (BOK/KTB/FX/Macro) & Singapore (MAS/SGS/SORA/FX/Macro) headlines
 
 Optional enhancements:
   - ECOS_API_KEY secret: Bank of Korea ECOS (KOFIA official closing yields + CD91 + Call O/N)
-  - data/manual/irs_ccs.csv: desk-supplied IRS/CCS (including 30Y if quoted on your desk)
+  - data/manual/irs_ccs.csv: desk-supplied overrides (e.g. KRW 30Y IRS/CCS, SGD CCS)
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
@@ -359,6 +366,8 @@ def yahoo_all():
     targets = [
         ("USDKRW", "KRW=X", "USDKRW", "KRW"),
         ("KOSPI", "^KS11", "KOSPI", "index"),
+        ("USDSGD", "SGD=X", "USDSGD", "SGD"),
+        ("STI", "^STI", "STI", "index"),
         ("DXY", "DX-Y.NYB", "US Dollar Index (DXY)", "index"),
     ]
     for key, sym, label, unit in targets:
@@ -528,10 +537,224 @@ def futures_proxy():
         )
 
 
+# ---------------------------------------------------------------- MAS Official SGS Benchmark Yields & SORA (Singapore)
+MONTHS = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+
+def parse_mas_csv_rows(text):
+    """Parse MAS WebForms CSV with carried-forward Year, Mon, Day in columns 0..2."""
+    header = None
+    rows_out = []
+    cur_y, cur_m = None, None
+    for row in csv.reader(io.StringIO(text)):
+        if not row:
+            continue
+        joined = ",".join(row)
+        if header is None:
+            if len(row) >= 4 and (
+                "Average Buying Rates" in joined or "SORA" in joined
+            ):
+                header = [c.strip() for c in row]
+            continue
+        if len(row) < 4:
+            continue
+        y_s, m_s, d_s = row[0].strip(), row[1].strip(), row[2].strip()
+        if y_s.isdigit() and len(y_s) == 4:
+            cur_y = int(y_s)
+        if m_s and m_s[:3].lower() in MONTHS:
+            cur_m = MONTHS[m_s[:3].lower()]
+        if not (cur_y and cur_m and d_s.isdigit()):
+            continue
+        day = int(d_s)
+        if not (1 <= day <= 31):
+            continue
+        iso = f"{cur_y:04d}-{cur_m:02d}-{day:02d}"
+        rows_out.append((iso, row))
+    return header or [], rows_out
+
+
+def mas_sgs():
+    s = requests.Session()
+    s.headers.update(UA)
+    u = "https://eservices.mas.gov.sg/statistics/fdanet/BenchmarkPricesAndYields.aspx"
+    g = s.get(u, timeout=30)
+    g.raise_for_status()
+    cbs = re.findall(r'<input[^>]+type="checkbox"[^>]+name="([^"]+)"', g.text, re.I)
+    hidden = dict(re.findall(r'<input[^>]+type="hidden"[^>]+name="([^"]+)"[^>]*value="([^"]*)"', g.text, re.I))
+    form = dict(hidden)
+    form.update({
+        "ctl00$ContentPlaceHolder1$StartYearDropDownList": str(START.year),
+        "ctl00$ContentPlaceHolder1$StartMonthDropDownList": str(START.month),
+        "ctl00$ContentPlaceHolder1$EndYearDropDownList": str(TODAY.year),
+        "ctl00$ContentPlaceHolder1$EndMonthDropDownList": str(TODAY.month),
+        "ctl00$ContentPlaceHolder1$FrequencyDropDownList": "D",
+        "ctl00$ContentPlaceHolder1$DownloadButton": "Download",
+    })
+    for cb in cbs:
+        if "Yield" in cb:
+            form[cb] = "on"
+    p = s.post(u, data=form, timeout=45)
+    p.raise_for_status()
+    header, rows = parse_mas_csv_rows(p.text)
+    if not header or not rows:
+        raise RuntimeError(f"MAS SGS CSV parse empty (len={len(p.text)})")
+
+    col_map = [
+        ("6-Month T-Bill Yield", "SGS6M", "SGS 6M T-Bill", "MAS (SGS Benchmark T-Bill Yields)"),
+        ("1-Year T-Bill Yield", "SGS1Y", "SGS 1Y T-Bill", "MAS (SGS Benchmark T-Bill Yields)"),
+        ("2-Year Bond Yield", "SGS2Y", "SGS 2Y", "MAS (SGS Benchmark Bond Yields)"),
+        ("5-Year Bond Yield", "SGS5Y", "SGS 5Y", "MAS (SGS Benchmark Bond Yields)"),
+        ("7-Year Bond Yield", "SGS7Y", "SGS 7Y", "MAS (SGS Benchmark Bond Yields)"),
+        ("10-Year Bond Yield", "SGS10Y", "SGS 10Y", "MAS (SGS Benchmark Bond Yields)"),
+        ("15-Year Bond Yield", "SGS15Y", "SGS 15Y", "MAS (SGS Benchmark Bond Yields)"),
+        ("20-Year Bond Yield", "SGS20Y", "SGS 20Y", "MAS (SGS Benchmark Bond Yields)"),
+        ("30-Year Bond Yield", "SGS30Y", "SGS 30Y", "MAS (SGS Benchmark Bond Yields)"),
+        ("50-Year Bond Yield", "SGS50Y", "SGS 50Y", "MAS (SGS Benchmark Bond Yields)"),
+    ]
+    for substr, key, label, src in col_map:
+        idx = next((i for i, h in enumerate(header) if substr in h), None)
+        if idx is None:
+            continue
+        pts = []
+        for d, row in rows:
+            if idx < len(row):
+                v = num(row[idx])
+                if v is not None and v > 0:
+                    pts.append((d, v))
+        if len(pts) >= 5:
+            attempt(
+                f"mas {key}",
+                lambda key=key, label=label, src=src, pts=pts: put(
+                    key, label, "%", src, "live", pts, merge_prev=True
+                ),
+            )
+
+
+def mas_sora():
+    s = requests.Session()
+    s.headers.update(UA)
+    u = "https://eservices.mas.gov.sg/statistics/dir/DomesticInterestRates.aspx"
+    g = s.get(u, timeout=30)
+    g.raise_for_status()
+    hidden = dict(re.findall(r'<input[^>]+type="hidden"[^>]+name="([^"]+)"[^>]*value="([^"]*)"', g.text, re.I))
+    # Discover checkbox indices dynamically by label
+    want_labels = {
+        "SORA": ("SORA", "SORA O/N"),
+        "1-month Compounded SORA": ("SORA1M", "SORA 1M Comp"),
+        "3-month Compounded SORA": ("SORA3M", "SORA 3M Comp"),
+        "6-month Compounded SORA": ("SORA6M", "SORA 6M Comp"),
+    }
+    labels = re.findall(r'<label for="([^"]+)"[^>]*>([^<]+)</label>', g.text)
+    form = dict(hidden)
+    form.update({
+        "ctl00$ContentPlaceHolder1$StartYearDropDownList": str(START.year),
+        "ctl00$ContentPlaceHolder1$StartMonthDropDownList": str(START.month),
+        "ctl00$ContentPlaceHolder1$EndYearDropDownList": str(TODAY.year),
+        "ctl00$ContentPlaceHolder1$EndMonthDropDownList": str(TODAY.month),
+        "ctl00$ContentPlaceHolder1$Button2": "Download",
+    })
+    matched_cb = 0
+    for for_id, lbl in labels:
+        lbl_c = lbl.strip()
+        if lbl_c in want_labels:
+            m = re.search(r"ColumnsCheckBoxList_(\d+)$", for_id)
+            if m:
+                form[f"ctl00$ContentPlaceHolder1$ColumnsCheckBoxList${m.group(1)}"] = "on"
+                matched_cb += 1
+    if not matched_cb:
+        for idx in (13, 15, 16, 17):
+            form[f"ctl00$ContentPlaceHolder1$ColumnsCheckBoxList${idx}"] = "on"
+    p = s.post(u, data=form, timeout=45)
+    p.raise_for_status()
+    header, rows = parse_mas_csv_rows(p.text)
+    if not header or not rows:
+        raise RuntimeError(f"MAS SORA CSV parse empty (len={len(p.text)})")
+
+    sora_cols = [
+        ("SORA", "SORA", "SORA O/N"),
+        ("Compound SORA - 1 month", "SORA1M", "SORA 1M Comp"),
+        ("Compound SORA - 3 month", "SORA3M", "SORA 3M Comp"),
+        ("Compound SORA - 6 month", "SORA6M", "SORA 6M Comp"),
+    ]
+    for col_name, key, label in sora_cols:
+        idx = next((i for i, h in enumerate(header) if h.strip() == col_name), None)
+        if idx is None:
+            continue
+        pts = []
+        for d, row in rows:
+            if idx < len(row):
+                v = num(row[idx])
+                if v is not None and v >= 0:
+                    pts.append((d, v))
+        if len(pts) >= 5:
+            attempt(
+                f"mas {key}",
+                lambda key=key, label=label, pts=pts: put(
+                    key, label, "%", "MAS (Domestic Interest Rates)", "live", pts, merge_prev=True
+                ),
+            )
+
+
+# ---------------------------------------------------------------- BlueGamma SGD SORA OIS Curve (6M-30Y)
+BG_SGD_TENORS = [
+    ("6M", "6-month"),
+    ("1Y", "1-year"),
+    ("2Y", "2-year"),
+    ("3Y", "3-year"),
+    ("4Y", "4-year"),
+    ("5Y", "5-year"),
+    ("7Y", "7-year"),
+    ("10Y", "10-year"),
+    ("15Y", "15-year"),
+    ("20Y", "20-year"),
+    ("30Y", "30-year"),
+]
+
+
+def parse_bluegamma_initial_data(html_text):
+    # Next.js RSC payload embeds: \"initialData\":[[dates...],[rates...]]
+    m = re.search(r'\\?"initialData\\?":\[\[(.*?)\],\[([0-9.,eE+\-\s]+)\]\]', html_text)
+    if not m:
+        return []
+    dates_raw = re.findall(r'(\d{4}-\d{2}-\d{2})', m.group(1))
+    vals_raw = [num(x) for x in m.group(2).split(",")]
+    pts = []
+    for d, v in zip(dates_raw, vals_raw):
+        if d and v is not None and v > 0:
+            pts.append((d, v))
+    return pts
+
+
+def bluegamma_sgd_ois():
+    def fetch_one(ten, slug):
+        u = f"https://www.bluegamma.io/swap-rates/sgd-swap-rates/{slug}-sora-swap-rate"
+        r = get_with_retry(u, timeout=25)
+        return ten, parse_bluegamma_initial_data(r.text)
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futs = [ex.submit(fetch_one, ten, slug) for ten, slug in BG_SGD_TENORS]
+        for fut in as_completed(futs):
+            try:
+                ten, pts = fut.result()
+                key = f"SGOIS{ten}"
+                attempt(
+                    f"bluegamma {key}",
+                    lambda key=key, ten=ten, pts=pts: put(
+                        key, f"SORA OIS {ten}", "%",
+                        "BlueGamma (SGD SORA OIS Mid)", "live", pts, merge_prev=True, min_pts=5
+                    ),
+                )
+            except Exception as e:
+                note("bluegamma sgd ois", False, e)
+
+
 # ---------------------------------------------------------------- Optional Manual IRS / CCS CSV
 def manual():
     if not os.path.exists(MANUAL):
-        raise RuntimeError("no data/manual/irs_ccs.csv (optional; SMBS live 1Y-20Y IRS/CCS loaded)")
+        raise RuntimeError("no data/manual/irs_ccs.csv (optional; SMBS & BlueGamma live curves loaded)")
     with open(MANUAL, newline="") as f:
         rows = list(csv.DictReader(f))
     if not rows:
@@ -539,28 +762,38 @@ def manual():
     cols = [c for c in rows[0] if c.lower() != "date"]
     for c in cols:
         pts = [(r["date"], num(r.get(c))) for r in rows if num(r.get(c)) is not None]
+        k = c.upper()
+        lbl = k.replace("SGDCCS", "SGD CCS ").replace("SGOIS", "SORA OIS ").replace("IRS", "IRS ").replace("CCS", "CCS ")
         attempt(
-            f"manual {c}",
-            lambda c=c, pts=pts: put(
-                c.upper(), c.upper().replace("IRS", "IRS ").replace("CCS", "CCS "), "%",
+            f"manual {k}",
+            lambda k=k, lbl=lbl, pts=pts: put(
+                k, lbl, "%",
                 "Desk CSV (data/manual/irs_ccs.csv)", "manual", pts, merge_prev=True,
             ),
         )
 
 
-# ---------------------------------------------------------------- Korea Rates & Macro News
-NEWS_QUERIES = [
+# ---------------------------------------------------------------- Korea & Singapore Rates / Macro News
+NEWS_QUERIES_KRW = [
     ("BOK", '"Bank of Korea" rate OR policy OR governor'),
     ("Bonds", 'Korea treasury bond yields OR KTB OR "Korean bonds"'),
     ("FX", 'Korean won OR USDKRW OR "won dollar"'),
     ("Macro", "South Korea inflation OR exports OR GDP OR CPI"),
 ]
-KOREA = re.compile(r"korea|korean|\bwon\b|krw|\bbok\b|kospi|seoul|ktb", re.I)
+KOREA_RE = re.compile(r"korea|korean|\bwon\b|krw|\bbok\b|kospi|seoul|ktb", re.I)
+
+NEWS_QUERIES_SGD = [
+    ("MAS", '"Monetary Authority of Singapore" OR "MAS" policy OR S$NEER OR inflation'),
+    ("Bonds", 'Singapore bond yields OR SGS OR SORA OR "T-bill" Singapore'),
+    ("FX", 'Singapore dollar OR USDSGD OR "SGD" currency'),
+    ("Macro", 'Singapore inflation OR GDP OR CPI OR "Straits Times Index" OR STI'),
+]
+SG_RE = re.compile(r"singapore|singaporean|\bsgd\b|\bmas\b|sora|usdsgd|s\$neer|\bsti\b|straits times|t-bill|\bsgs\b", re.I)
 
 
-def news():
+def fetch_news(queries, rx, prefix):
     items, seen = [], set()
-    for tag, q in NEWS_QUERIES:
+    for tag, q in queries:
         try:
             r = get_with_retry(
                 "https://news.google.com/rss/search",
@@ -574,7 +807,7 @@ def news():
                 src = it.findtext("source") or ""
                 if src and title.endswith(" - " + src):
                     title = title[: -len(src) - 3]
-                if not KOREA.search(title):
+                if not rx.search(title):
                     continue
                 key = re.sub(r"\W", "", title.lower())[:60]
                 if key in seen:
@@ -588,9 +821,9 @@ def news():
                 n += 1
                 if n >= 12:
                     break
-            note(f"news {tag}", True, f"{n} items")
+            note(f"news {prefix}:{tag}", True, f"{n} items")
         except Exception as e:
-            note(f"news {tag}", False, e)
+            note(f"news {prefix}:{tag}", False, e)
     items.sort(key=lambda x: x["time"] or "", reverse=True)
     return items[:40]
 
@@ -604,11 +837,15 @@ if __name__ == "__main__":
     naver_all()
     smbs_all()
     futures_proxy()
+    attempt("mas_sgs", mas_sgs)
+    attempt("mas_sora", mas_sora)
+    attempt("bluegamma_sgd_ois", bluegamma_sgd_ois)
     attempt("manual", manual)
     out = {
         "generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "series": series,
-        "news": news(),
+        "news": fetch_news(NEWS_QUERIES_KRW, KOREA_RE, "krw"),
+        "news_sgd": fetch_news(NEWS_QUERIES_SGD, SG_RE, "sgd"),
         "log": log,
     }
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
