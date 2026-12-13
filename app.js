@@ -21,6 +21,8 @@
   let dateTo = "";
   let briefCurveView = "curves"; // curves | ust | shifts
   let fullCurveView = "all"; // all | ktb | irs | ccs | krus
+  let curveCompareDays = new Set([7, 30, 90]); // multi-select: 1, 7, 30, 90, 180, 365
+  let curveCustomDate = "";
   let newsCat = "All";
   let wireExpanded = false;
 
@@ -308,9 +310,18 @@
 
   function nearestVal(pts, daysAgo) {
     if (!pts || !pts.length) return null;
+    if (daysAgo === 1) return pts.length > 1 ? pts[pts.length - 2][1] : null;
     const target = Date.parse(pts[pts.length - 1][0]) - daysAgo * 864e5;
     for (let i = pts.length - 1; i >= 0; i--) {
       if (Date.parse(pts[i][0]) <= target) return pts[i][1];
+    }
+    return null;
+  }
+
+  function nearestOnOrBefore(pts, isoDate) {
+    if (!pts || !pts.length || !isoDate) return null;
+    for (let i = pts.length - 1; i >= 0; i--) {
+      if (pts[i][0] <= isoDate) return pts[i][1];
     }
     return null;
   }
@@ -380,12 +391,12 @@
       for (const v of tickStep(5)) {
         const yy = Y(v).toFixed(1);
         h += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--hair)" stroke-width="1"/>`;
-        h += `<text x="${L - 7}" y="${+yy + 4}" text-anchor="end" font-size="10.5" font-family="var(--font-mono)" fill="var(--mute)">${opt.fmt ? opt.fmt(v) : v}</text>`;
+        h += `<text x="${L - 7}" y="${+yy + 4}" text-anchor="end" font-size="10.5" font-family="var(--font-num)" fill="var(--mute)">${opt.fmt ? opt.fmt(v) : v}</text>`;
       }
 
       if (opt.cat) {
         cats.forEach((c, i) => {
-          h += `<text x="${X(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--mute)">${esc(c)}</text>`;
+          h += `<text x="${X(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10.5" font-family="var(--font-num)" fill="var(--mute)">${esc(c)}</text>`;
         });
       } else {
         const n = Math.max(2, Math.floor((W - L - R) / 95));
@@ -396,7 +407,7 @@
             month: "short", year: "2-digit", ...(x1 - x0 < 1.2e10 ? { day: "numeric" } : {}),
           });
           const anc = i === 0 ? "start" : i === n ? "end" : "middle";
-          h += `<text x="${X(t).toFixed(1)}" y="${H - 6}" text-anchor="${anc}" font-size="10.5" font-family="var(--font-mono)" fill="var(--mute)">${lbl}</text>`;
+          h += `<text x="${X(t).toFixed(1)}" y="${H - 6}" text-anchor="${anc}" font-size="10.5" font-family="var(--font-num)" fill="var(--mute)">${lbl}</text>`;
         }
       }
 
@@ -509,8 +520,8 @@
       if (y0 < 0 && y1 > 0) h += `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--rule)" stroke-width="1"/>`;
 
       // Axis labels
-      h += `<text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10.5" font-family="var(--font-mono)" fill="var(--mute)">${esc(opt.xLabel || "X")}</text>`;
-      h += `<text x="${L + 4}" y="${T + 10}" text-anchor="start" font-size="10.5" font-family="var(--font-mono)" fill="var(--mute)">${esc(opt.yLabel || "Y")}</text>`;
+      h += `<text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10.5" font-family="var(--font-num)" fill="var(--mute)">${esc(opt.xLabel || "X")}</text>`;
+      h += `<text x="${L + 4}" y="${T + 10}" text-anchor="start" font-size="10.5" font-family="var(--font-num)" fill="var(--mute)">${esc(opt.yLabel || "Y")}</text>`;
 
       // Points (highlight most recent 10 sessions in carmine)
       const cut = pts.length - 10;
@@ -744,13 +755,33 @@
   }
 
   // ---------- View 2: Full Curves
+  const SHIFT_META = [
+    [1, "1D ago", "#b45309"],
+    [7, "1W ago", "var(--red)"],
+    [30, "1M ago", "var(--teal)"],
+    [90, "3M ago", "#6366f1"],
+    [180, "6M ago", "#9333ea"],
+    [365, "1Y ago", "var(--mute)"],
+  ];
+
   function renderFullCurves() {
     const active = TENOR_ORDER.filter((t) => S["KTB" + t] || S["IRS" + t] || S["CCS" + t] || S["UST" + t]);
-    const getC = (pref, days = 0) =>
+    const getC = (pref, days = 0, customDt = "") =>
       active
         .filter((t) => S[pref + t])
-        .map((t) => [t, days ? nearestVal(S[pref + t].data, days) : S[pref + t].data.at(-1)[1]])
+        .map((t) => {
+          const pts = S[pref + t].data;
+          const v = customDt ? nearestOnOrBefore(pts, customDt) : days ? nearestVal(pts, days) : pts.at(-1)[1];
+          return [t, v];
+        })
         .filter((p) => p[1] != null);
+
+    const isShiftMode = fullCurveView !== "all";
+    $("#curveShiftControls").style.display = isShiftMode ? "flex" : "none";
+
+    const chosenShifts = SHIFT_META.filter(([d]) => curveCompareDays.has(d));
+    const chosenLabels = chosenShifts.map(([, l]) => l.replace(" ago", ""));
+    if (curveCustomDate) chosenLabels.push(curveCustomDate);
 
     let lines = [], title = "", meta = "", fmt = (v) => v.toFixed(2) + "%", zero = false;
     if (fullCurveView === "all") {
@@ -765,32 +796,38 @@
     } else if (fullCurveView === "ktb" || fullCurveView === "irs" || fullCurveView === "ccs") {
       const P = fullCurveView.toUpperCase();
       title = `${P} Historical Curve Shifts (%)`;
-      meta = "Today vs 1W, 1M, and 3M ago";
-      lines = [
-        { n: `${P} Today`, c: "var(--blue)", pts: getC(P, 0) },
-        { n: "1W ago", c: "var(--red)", dash: true, pts: getC(P, 7) },
-        { n: "1M ago", c: "var(--teal)", dash: true, pts: getC(P, 30) },
-        { n: "3M ago", c: "var(--mute)", dash: true, pts: getC(P, 90) },
-      ].filter((l) => l.pts.length >= 2);
+      meta = chosenLabels.length ? `Today vs ${chosenLabels.join(", ")}` : "Today only — toggle lookbacks on the right";
+      lines = [{ n: `${P} Today`, c: "var(--blue)", pts: getC(P, 0) }];
+      for (const [days, lbl, col] of chosenShifts) {
+        lines.push({ n: lbl, c: col, dash: true, pts: getC(P, days) });
+      }
+      if (curveCustomDate) {
+        lines.push({ n: curveCustomDate, c: "var(--ink)", dash: true, pts: getC(P, 0, curveCustomDate) });
+      }
+      lines = lines.filter((l) => l.pts.length >= 2);
     } else {
       title = "KTB − US Treasury Spread Curve (bp)";
-      meta = "Today vs 1M and 3M ago";
+      meta = chosenLabels.length ? `Today vs ${chosenLabels.join(", ")}` : "Today only — toggle lookbacks on the right";
       fmt = (v) => v.toFixed(0) + "bp";
       zero = true;
       const common = active.filter((t) => S["KTB" + t] && S["UST" + t]);
-      const mkDiff = (d) =>
+      const mkDiff = (d, customDt = "") =>
         common
           .map((t) => {
-            const a = d ? nearestVal(S["KTB" + t].data, d) : S["KTB" + t].data.at(-1)[1];
-            const b = d ? nearestVal(S["UST" + t].data, d) : S["UST" + t].data.at(-1)[1];
+            const pa = S["KTB" + t].data, pb = S["UST" + t].data;
+            const a = customDt ? nearestOnOrBefore(pa, customDt) : d ? nearestVal(pa, d) : pa.at(-1)[1];
+            const b = customDt ? nearestOnOrBefore(pb, customDt) : d ? nearestVal(pb, d) : pb.at(-1)[1];
             return a != null && b != null ? [t, +((a - b) * 100).toFixed(1)] : null;
           })
           .filter(Boolean);
-      lines = [
-        { n: "KTB − UST Today", c: "var(--blue)", pts: mkDiff(0) },
-        { n: "1M ago", c: "var(--red)", dash: true, pts: mkDiff(30) },
-        { n: "3M ago", c: "var(--mute)", dash: true, pts: mkDiff(90) },
-      ].filter((l) => l.pts.length >= 2);
+      lines = [{ n: "KTB − UST Today", c: "var(--blue)", pts: mkDiff(0) }];
+      for (const [days, lbl, col] of chosenShifts) {
+        lines.push({ n: lbl, c: col, dash: true, pts: mkDiff(days) });
+      }
+      if (curveCustomDate) {
+        lines.push({ n: curveCustomDate, c: "var(--ink)", dash: true, pts: mkDiff(0, curveCustomDate) });
+      }
+      lines = lines.filter((l) => l.pts.length >= 2);
     }
 
     $("#fullCurveTitle").textContent = title;
@@ -799,6 +836,11 @@
     $("#fullCurveLeg").innerHTML = lines
       .map((l) => `<span class="${l.dash ? "dashed" : ""}" style="--c:${l.c}">${esc(l.n)}</span>`)
       .join("");
+
+    // Dynamic lookback delta column header tied to top LOOKBACK bar
+    const lbColTitle = `Δ ${lbLabel()} (bp)`;
+    $("#krwLbCol").textContent = lbColTitle;
+    $("#mmLbCol").textContent = lbColTitle;
 
     // Ladders
     const renderLadder = (elId, groups) => {
@@ -810,12 +852,15 @@
           const d1 = pts.length > 1 ? (last - pts.at(-2)[1]) * 100 : null;
           const w1 = nearestVal(pts, 7); const d5 = w1 != null ? (last - w1) * 100 : null;
           const m1 = nearestVal(pts, 30); const d20 = m1 != null ? (last - m1) * 100 : null;
+          const win = sliceWindow(pts);
+          const dLb = win.length > 1 ? (last - win[0][1]) * 100 : null;
           html += `<tr class="${gi > 0 && idx === 0 ? "group-sep" : ""}">
             <td><b>${esc(nm(k))}</b></td>
             <td class="mono">${last.toFixed(3)}%</td>
             <td class="mono ${chgClass(d1)}">${fmtSign(d1, 1)}</td>
             <td class="mono ${chgClass(d5)}">${fmtSign(d5, 1)}</td>
             <td class="mono ${chgClass(d20)}">${fmtSign(d20, 1)}</td>
+            <td class="mono ${chgClass(dLb)}">${fmtSign(dLb, 1)}</td>
             <td class="mono neutral">${esc(pts.at(-1)[0])}</td>
           </tr>`;
         });
@@ -1610,6 +1655,33 @@
     $$("#fullCurveSel button").forEach((x) => x.classList.remove("active"));
     b.classList.add("active");
     fullCurveView = b.dataset.fc;
+    renderFullCurves();
+  });
+
+  $("#curveLookbackStrip").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-cd]");
+    if (!b) return;
+    const d = parseInt(b.dataset.cd, 10);
+    if (curveCompareDays.has(d)) {
+      curveCompareDays.delete(d);
+      b.classList.remove("active");
+    } else {
+      curveCompareDays.add(d);
+      b.classList.add("active");
+    }
+    renderFullCurves();
+  });
+
+  $("#curveCustomDate").addEventListener("change", (e) => {
+    curveCustomDate = e.target.value || "";
+    $("#curveCustomClear").hidden = !curveCustomDate;
+    renderFullCurves();
+  });
+
+  $("#curveCustomClear").addEventListener("click", () => {
+    curveCustomDate = "";
+    $("#curveCustomDate").value = "";
+    $("#curveCustomClear").hidden = true;
     renderFullCurves();
   });
 

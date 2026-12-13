@@ -24,7 +24,7 @@
   --band2: rgba(20, 89, 168, 0.05);
 
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-num: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 :root[data-theme="dark"] {
@@ -62,6 +62,7 @@ body {
   background: var(--bg);
   color: var(--ink);
   font: 13px/1.45 var(--font-sans);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   overflow-x: clip;
 }
@@ -70,8 +71,10 @@ a { color: inherit; }
 button, input, select, textarea { font: inherit; color: inherit; }
 
 .mono {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
+  letter-spacing: -0.005em;
 }
 
 .wrap {
@@ -269,7 +272,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border: 1px solid var(--rule);
   border-radius: 4px;
   background: var(--bg);
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 11px;
 }
 
@@ -286,8 +289,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   gap: 4px;
 }
 .tape-item .k { color: var(--mute); font-weight: 600; }
-.tape-item .v { font-family: var(--font-mono); font-weight: 600; }
-.tape-item .d { font-family: var(--font-mono); font-size: 10.5px; }
+.tape-item .v { font-family: var(--font-num); font-weight: 600; }
+.tape-item .d { font-family: var(--font-num); font-size: 10.5px; }
 
 /* ---------- Views & Grids ---------- */
 .view {
@@ -423,14 +426,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: var(--mute);
 }
 .kpi-cell .v {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 15px;
   font-weight: 700;
   line-height: 1.25;
   margin-top: 1px;
 }
 .kpi-cell .d {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 10.5px;
   color: var(--mute);
   margin-top: 1px;
@@ -521,7 +524,7 @@ table.tufte tr.group-sep td {
   color: var(--mute);
 }
 .wire-tag {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 9.5px;
   font-weight: 700;
   text-transform: uppercase;
@@ -539,7 +542,7 @@ table.tufte tr.group-sep td {
   border-radius: 4px;
   padding: 5px 8px;
   font-size: 11px;
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   white-space: nowrap;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
   display: none;
@@ -601,7 +604,7 @@ table.tufte tr.group-sep td {
   border-radius: 4px;
   background: var(--bg);
   color: var(--ink);
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
@@ -638,7 +641,7 @@ table.tufte tr.group-sep td {
   color: var(--mute);
 }
 .stat-cell .v {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 14.5px;
   font-weight: 700;
   margin-top: 1px;
@@ -646,7 +649,7 @@ table.tufte tr.group-sep td {
 .stat-cell .s {
   font-size: 10.5px;
   color: var(--mute);
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
 }
 
 .zbar {
@@ -694,7 +697,7 @@ table.tufte tr.group-sep td {
   gap: 6px;
 }
 .conv-badge {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 9.5px;
   font-weight: 700;
   text-transform: uppercase;
@@ -713,7 +716,7 @@ table.tufte tr.group-sep td {
   margin: 0;
 }
 .ticket-struct {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 11px;
   color: var(--ink-2);
   margin: 2px 0 0;
@@ -735,7 +738,7 @@ table.tufte tr.group-sep td {
   color: var(--mute);
 }
 .exec-cell .v {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 11.5px;
   font-weight: 700;
   margin-top: 1px;
@@ -768,7 +771,7 @@ table.tufte tr.group-sep td {
 table.heat {
   width: 100%;
   border-collapse: collapse;
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 11px;
 }
 table.heat th, table.heat td {
@@ -812,7 +815,7 @@ table.heat td.cell.sel { outline: 2px solid var(--ink); outline-offset: -2px; }
 
 .tag-sm {
   display: inline-block;
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 9.5px;
   font-weight: 700;
   text-transform: uppercase;
@@ -833,7 +836,7 @@ textarea, input[type="password"], select.clean-sel {
   padding: 5px 8px;
   font-size: 12px;
 }
-textarea { width: 100%; min-height: 90px; font-family: var(--font-mono); }
+textarea { width: 100%; min-height: 90px; font-family: var(--font-num); }
 
 .desk-foot {
   border-top: 1px solid var(--rule);
